@@ -8,8 +8,11 @@
 //! keeps its own lettering.
 
 mod conversation;
+pub(crate) mod glossary;
 mod model;
+pub(crate) mod normalize;
 mod placement;
+pub(crate) mod project_profile;
 mod turn;
 
 use std::collections::HashMap;
@@ -24,7 +27,7 @@ use icu_locale::LocaleExpander;
 use icu_locale_core::{LanguageIdentifier, Locale, langid, subtags::language};
 use indoc::formatdoc;
 use koharu_llm::rig::{completion::Reasoning, driver::DynModel};
-use koharu_scene::{Block, Content, Layer, LayerId, Op, PageId, Project};
+use koharu_scene::{Block, Content, Layer, LayerId, Op, PageId, Project, Role};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::{Value, json};
 use tokio::sync::OwnedMutexGuard;
@@ -32,6 +35,18 @@ use tracing::{Instrument as _, info_span};
 
 pub(crate) use self::conversation::{Conversation, Conversations};
 use self::{conversation::Exchange, turn::Turn};
+pub use self::{
+    glossary::{
+        GlossaryCandidate, GlossaryEvidence, GlossaryReplacement, build_glossary_apply_ops,
+        discover_glossary_candidates, preview_glossary_apply,
+    },
+    normalize::{normalize_chinese_text, normalize_punctuation_ops},
+    project_profile::{
+        ChinesePunctuationConfig, GlossaryCategory, GlossaryEntry, HonorificsPolicy,
+        ProjectTranslationProfile, SfxPolicy, TranslationStyle, load_project_profile,
+        save_project_profile, sidecar_path,
+    },
+};
 use super::{Member, Stopped, Task, action, key, writable};
 use crate::{PipelineConfig, Stage};
 
@@ -80,22 +95,75 @@ impl Default for TranslatorConfig {
 /// The system prompt: Index-Translate's structured-data template in English,
 /// as bilibili/Index-Translate's `docs/prompts.md` gives it
 /// (93ac63774d1c6939aec05e6f0f191bf90f225365, Apache-2.0), for the JSON the
-/// answer is parsed by; then the user's instructions as they wrote them,
-/// whatever their form.
+/// answer is parsed by; then global instructions, project profile guidance,
+/// and page-prioritized glossary entries.
+#[cfg(test)]
 fn system(config: &TranslatorConfig) -> Result<String> {
-    let template = formatdoc! {"
+    system_with_profile(config, &ProjectTranslationProfile::default(), &[])
+}
+
+fn system_with_profile(
+    config: &TranslatorConfig,
+    profile: &ProjectTranslationProfile,
+    page_texts: &[String],
+) -> Result<String> {
+    let mut sections = vec![formatdoc! {"
         Translate the manga text in each message into {target}. Each message is a page's texts as a JSON object, numbered in reading order: translate only the values, and never alter the structure or the keys. Output only the translated JSON, without any explanation.",
         target = name(&config.target)?,
-    };
-    Ok(match config.instructions.trim() {
-        "" => template,
-        instructions => formatdoc! {"
-            {template}
+    }];
+    let global = config.instructions.trim();
+    if !global.is_empty() {
+        sections.push(global.to_owned());
+    }
+    if let Some(style) = match profile.style {
+        TranslationStyle::Default => None,
+        TranslationStyle::Natural => Some(
+            "Translation style: write natural, idiomatic manga dialogue that matches each character's voice and pacing.",
+        ),
+        TranslationStyle::Faithful => Some(
+            "Translation style: stay faithful to the source wording, nuance, tone, and sentence structure.",
+        ),
+        TranslationStyle::LightNovel => Some(
+            "Translation style: use expressive light-novel prose with vivid rhythm and clear character nuance.",
+        ),
+    } {
+        sections.push(style.to_owned());
+    }
+    if let Some(honorifics) = match profile.honorifics {
+        HonorificsPolicy::Auto => None,
+        HonorificsPolicy::Keep => Some(
+            "Honorifics policy: keep Japanese honorifics and titles (such as -san, -kun, -chan, -sama, -sensei, -senpai) appropriately.",
+        ),
+        HonorificsPolicy::Localize => Some(
+            "Honorifics policy: localize honorifics naturally into target-language equivalents rather than keeping raw Japanese suffixes.",
+        ),
+    } {
+        sections.push(honorifics.to_owned());
+    }
+    if profile.sfx == SfxPolicy::Annotate {
+        sections.push(
+            "SFX policy: translate dialogue normally and annotate sound effects concisely with their meaning or effect."
+                .to_owned(),
+        );
+    }
+    let project_instructions = profile.instructions.trim();
+    if !project_instructions.is_empty() {
+        sections.push(project_instructions.to_owned());
+    }
+    if let Some(glossary) = glossary::format_glossary_prompt(&profile.glossary, page_texts) {
+        sections.push(glossary);
+    }
+    Ok(sections.join("\n\n"))
+}
 
-            {instructions}",
-            template = template,
-            instructions = instructions,
-        },
+fn load_profile(member: &Member) -> ProjectTranslationProfile {
+    let project_path = member.session.lock().path().to_path_buf();
+    project_profile::load_project_profile(&project_path).unwrap_or_else(|error| {
+        tracing::warn!(
+            "couldn't load project translation profile for {}: {error:#}",
+            project_path.display()
+        );
+        ProjectTranslationProfile::default()
     })
 }
 
@@ -123,9 +191,11 @@ pub(crate) async fn translate(
     let member = &task.members[0];
     let translator = config.translator.clone();
     let (read, vision, target) = (member.clone(), translator.vision, translator.target.clone());
-    let page = tokio::task::spawn_blocking(move || {
+    let (profile, page) = tokio::task::spawn_blocking(move || -> Result<_> {
         let _span = info_span!("read", stage = %Stage::Translate, page = read.index + 1).entered();
-        page(&read, vision, &target)
+        let profile = load_profile(&read);
+        let page = page(&read, vision, &target, &profile)?;
+        Ok((profile, page))
     })
     .await??;
     let Some(page) = page else {
@@ -149,7 +219,7 @@ pub(crate) async fn translate(
             conversation.hosted(&translator).await?
         }
     };
-    let system = system(&translator)?;
+    let system = system_with_profile(&translator, &profile, &page.texts)?;
     let turn = Turn::new(
         system,
         target_lang(&translator.target),
@@ -164,15 +234,24 @@ pub(crate) async fn translate(
         answer = answer => answer?,
         () = member.cancel.cancelled() => return Err(Stopped.into()),
     };
+    let normalize_zh = translator.target.language == language!("zh") && profile.punctuation.enabled;
     let translated = page
         .blocks
         .into_iter()
+        .zip(page.texts)
         .zip(translations)
-        .map(|((block, source), text)| Translated {
-            block,
-            source,
-            text,
-            placed: None,
+        .map(|(((block, source), source_text), text)| {
+            let text = if normalize_zh && text.trim() != source_text.trim() {
+                normalize::normalize_chinese_text(&text, &profile.punctuation)
+            } else {
+                text
+            };
+            Translated {
+                block,
+                source,
+                text,
+                placed: None,
+            }
         })
         .collect();
     // Placing measures the texts, which waits for a font that isn't in yet,
@@ -194,7 +273,12 @@ pub(crate) async fn translate(
 /// The page's texts the task works on, the page itself when the model sees
 /// it, and the pages before it translated into `target`; `None` when it has
 /// no text.
-fn page(member: &Member, vision: bool, target: &LanguageIdentifier) -> Result<Option<Page>> {
+fn page(
+    member: &Member,
+    vision: bool,
+    target: &LanguageIdentifier,
+    profile: &ProjectTranslationProfile,
+) -> Result<Option<Page>> {
     // A page with no scan, such as a blank one with typed text, goes
     // without its image.
     let seen = if vision { member.scan()? } else { None };
@@ -202,9 +286,11 @@ fn page(member: &Member, vision: bool, target: &LanguageIdentifier) -> Result<Op
         Some((project, scan)) => (project, Some(sight(&scan)?)),
         None => (member.session.lock().project(), None),
     };
+    let keep_sfx = profile.sfx == SfxPolicy::KeepOriginal;
     let (blocks, texts): (Vec<_>, Vec<_>) = member
         .blocks(&project)
         .into_iter()
+        .filter(|(_, block)| !(keep_sfx && block.role == Role::Sfx))
         .map(|(id, block)| {
             let text = block.source.content.text();
             ((id, block.source.language.clone()), text)
@@ -570,6 +656,81 @@ mod tests {
             anyhow::bail!("expected UpdateLayer");
         };
         assert!(patch.pointer("/translation/content").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn system_prompt_includes_profile_rules_and_glossary() -> Result<()> {
+        let config = TranslatorConfig {
+            target: langid!("zh-CN"),
+            instructions: "Global rule.".to_owned(),
+            ..Default::default()
+        };
+        let profile = ProjectTranslationProfile {
+            style: TranslationStyle::LightNovel,
+            honorifics: HonorificsPolicy::Keep,
+            sfx: SfxPolicy::Annotate,
+            instructions: "Project rule.".to_owned(),
+            punctuation: ChinesePunctuationConfig::default(),
+            glossary: vec![GlossaryEntry {
+                id: "g1".to_owned(),
+                source: "シャーレ".to_owned(),
+                target: "夏莱".to_owned(),
+                category: GlossaryCategory::Organization,
+                note: String::new(),
+                aliases: Vec::new(),
+            }],
+        };
+        let prompt = system_with_profile(&config, &profile, &["シャーレへ行く".to_owned()])?;
+        assert!(prompt.contains("Global rule."));
+        assert!(prompt.contains("Translation style: use expressive light-novel prose"));
+        assert!(prompt.contains("Honorifics policy: keep Japanese honorifics"));
+        assert!(prompt.contains("SFX policy: translate dialogue normally and annotate"));
+        assert!(prompt.contains("Project rule."));
+        assert!(prompt.contains("シャーレ -> 夏莱 (organization)"));
+        Ok(())
+    }
+
+    #[test]
+    fn keep_original_sfx_skips_sfx_blocks() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut session =
+            Session::create(dir.path().join("sfx.khr"), koharu_scene::Meta::default())?;
+        session.apply(Edit {
+            label: "seed".to_owned(),
+            ops: serde_json::from_value(json!([
+                {"op": "add_page", "id": "$p", "index": 0, "size": {"width": 400, "height": 400}},
+                {"op": "add_layer", "page": "$p", "index": 0, "layer": {
+                    "kind": "block", "role": "text",
+                    "source": {"content": "こんにちは", "language": "ja", "frame": {"box": {"bounds": {"x": 10.0, "y": 10.0, "width": 80.0, "height": 40.0}}}}
+                }},
+                {"op": "add_layer", "page": "$p", "index": 1, "layer": {
+                    "kind": "block", "role": "sfx",
+                    "source": {"content": "ドカーン", "language": "ja", "frame": {"box": {"bounds": {"x": 10.0, "y": 80.0, "width": 80.0, "height": 40.0}}}}
+                }}
+            ]))?,
+        })?;
+        let page_id = session.project().pages().next().context("page")?.id;
+        let member = Member {
+            run: crate::RunId(1),
+            job: petgraph::stable_graph::NodeIndex::new(0),
+            page: page_id,
+            index: 0,
+            blocks: None,
+            session: std::sync::Arc::new(parking_lot::Mutex::new(session)),
+            cancel: tokio_util::sync::CancellationToken::new(),
+            started: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        let keep = ProjectTranslationProfile {
+            sfx: SfxPolicy::KeepOriginal,
+            ..Default::default()
+        };
+        let filtered = page(&member, false, &langid!("zh-CN"), &keep)?.context("page texts")?;
+        assert_eq!(filtered.texts, vec!["こんにちは"]);
+
+        let translate_all = ProjectTranslationProfile::default();
+        let all = page(&member, false, &langid!("zh-CN"), &translate_all)?.context("page texts")?;
+        assert_eq!(all.texts, vec!["こんにちは", "ドカーン"]);
         Ok(())
     }
 }

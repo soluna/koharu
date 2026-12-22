@@ -26,6 +26,7 @@ import {
   type PlainText,
   type Preferences,
   type ProjectAnswer,
+  type ProjectTranslationProfile,
 } from '@koharu/ipc/protocol'
 import { toast } from '@koharu/ui/components/toast'
 
@@ -49,6 +50,8 @@ export const subscriptionsKey = ['subscriptions'] as const
 export const endpointCredentialsKey = ['endpoint-credentials'] as const
 export const localModelsKey = ['local-models'] as const
 export const hardwareKey = ['hardware'] as const
+export const projectTranslationProfileKey = (projectId: string | null) =>
+  ['project-translation-profile', projectId] as const
 
 /** The open project as the editor lists it: its name, the page the canvas shows, its pages, and
  * its history, read through the scene's own queries. */
@@ -286,6 +289,27 @@ export function useEditPreferences() {
 /** The models the translator and the agent can use. */
 export function useModels() {
   return useQuery({ queryKey: modelsKey, queryFn: () => commands.listModels() })
+}
+
+/** The open project's sidecar translation profile (glossary, rules, Chinese punctuation). */
+export function useProjectTranslationProfile(projectId: string | null) {
+  return useQuery({
+    queryKey: projectTranslationProfileKey(projectId),
+    queryFn: () => commands.getProjectTranslationProfile(),
+    enabled: projectId !== null,
+  })
+}
+
+/** Saves the open project's sidecar translation profile and updates its cache entry. */
+export function useSaveProjectTranslationProfile(projectId: string | null) {
+  return useMutation({
+    mutationKey: projectTranslationProfileKey(projectId),
+    mutationFn: (profile: ProjectTranslationProfile) =>
+      commands.saveProjectTranslationProfile(profile),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(projectTranslationProfileKey(projectId), saved)
+    },
+  })
 }
 
 /** The projects the start view lists, read again each time it shows. */

@@ -80,7 +80,15 @@ impl Library {
 
     pub fn delete(&self, name: &str) -> Result<()> {
         let path = self.path(name)?;
-        Session::remove(&path).with_context(|| format!("failed to delete {}", path.display()))
+        Session::remove(&path).with_context(|| format!("failed to delete {}", path.display()))?;
+        let sidecar = koharu_pipeline::sidecar_path(&path);
+        match fs_err::remove_file(&sidecar) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => {
+                Err(error).with_context(|| format!("failed to delete {}", sidecar.display()))
+            }
+        }
     }
 
     /// A project's file, for a name that is a file name on every platform.

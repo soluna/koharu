@@ -169,12 +169,94 @@
     "title": "Gallery",
     "yourSeries": "Your series"
   },
+  "glossary": {
+    "title": "Glossary",
+    "tabs": {
+      "terms": "Terms",
+      "rules": "Rules"
+    },
+    "addTerm": "Add term",
+    "discover": "Discover",
+    "discovering": "Discovering…",
+    "noCandidates": "No new term candidates found.",
+    "candidatesTitle": "Discovered candidates ({{count}})",
+    "adopt": "Adopt",
+    "reasons": {
+      "honorific": "Honorific",
+      "self_introduction": "Self-intro",
+      "self_introduction_part": "Name part"
+    },
+    "apply": "Apply",
+    "applying": "Applying…",
+    "save": "Save",
+    "saving": "Saving…",
+    "saved": "Project profile saved",
+    "source": "Source term",
+    "target": "Translation",
+    "category": "Category",
+    "categories": {
+      "character": "Character",
+      "organization": "Organization",
+      "place": "Place",
+      "item-skill": "Item / Skill",
+      "term": "Term",
+      "other": "Other"
+    },
+    "aliases": "Aliases (comma-separated)",
+    "note": "Note (optional)",
+    "deleteTerm": "Delete term",
+    "empty": "No glossary terms yet. Add one or discover candidates from source text.",
+    "preview": {
+      "title": "Preview glossary apply",
+      "description": "Review replacements across visible, unlocked translated blocks.",
+      "empty": "No matching replacements found.",
+      "pageLabel": "Page {{number}}",
+      "confirm": "Confirm apply ({{count}})",
+      "applied": "Updated {{count}} text layers"
+    },
+    "rules": {
+      "style": "Translation style",
+      "styles": {
+        "default": "Default",
+        "natural": "Natural dialogue",
+        "faithful": "Faithful",
+        "light-novel": "Light novel"
+      },
+      "honorifics": "Honorifics",
+      "honorificsOptions": {
+        "auto": "Auto",
+        "keep": "Keep original",
+        "localize": "Localize"
+      },
+      "sfx": "Sound effects (SFX)",
+      "sfxOptions": {
+        "translate": "Translate",
+        "keep-original": "Keep original",
+        "annotate": "Annotate"
+      },
+      "instructions": "Project instructions",
+      "instructionsPlaceholder": "Tone, character voice, or series-specific guidance…"
+    },
+    "punctuation": {
+      "title": "Chinese punctuation",
+      "enabled": "Auto-normalize Chinese output",
+      "stripTrailingPeriod": "Strip single trailing period (。)",
+      "normalizeEllipsis": "Normalize ellipsis (……)",
+      "cornerQuotes": "Corner quotes (「」 / 『』)",
+      "fullwidthPunctuation": "Fullwidth punctuation & spacing",
+      "normalizePage": "Normalize current page",
+      "normalizeAll": "Normalize all pages",
+      "normalized": "Normalized {{count}} text layers",
+      "noneChanged": "No text layers needed normalization"
+    }
+  },
   "history": {
     "close": "Close history",
     "opened": "Opened",
     "steps": {
       "add_layer": "New layer",
       "add_text": "Add text",
+      "apply_glossary": "Apply glossary",
       "apply_style_to_page": "Apply style to page",
       "clone_stamp": "Clone Stamp",
       "delete_layers": "Delete layers",
@@ -190,6 +272,7 @@
       "move": "Move",
       "move_layer": "Move layers",
       "move_page": "Move page",
+      "normalize_punctuation": "Normalize punctuation",
       "paint": "Paint",
       "perspective": "Perspective",
       "recognize": "OCR",

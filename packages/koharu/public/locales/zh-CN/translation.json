@@ -169,12 +169,94 @@
     "title": "图库",
     "yourSeries": "你的系列"
   },
+  "glossary": {
+    "title": "术语",
+    "tabs": {
+      "terms": "术语",
+      "rules": "规则"
+    },
+    "addTerm": "新增术语",
+    "discover": "发现候选",
+    "discovering": "扫描中…",
+    "noCandidates": "未发现新的候选术语。",
+    "candidatesTitle": "发现的候选术语（{{count}}）",
+    "adopt": "采纳",
+    "reasons": {
+      "honorific": "敬称",
+      "self_introduction": "自报家门",
+      "self_introduction_part": "姓名片段"
+    },
+    "apply": "应用",
+    "applying": "应用中…",
+    "save": "保存",
+    "saving": "保存中…",
+    "saved": "项目配置已保存",
+    "source": "原文术语",
+    "target": "译名",
+    "category": "分类",
+    "categories": {
+      "character": "角色",
+      "organization": "组织",
+      "place": "地点",
+      "item-skill": "道具 / 技能",
+      "term": "术语",
+      "other": "其他"
+    },
+    "aliases": "别名（逗号分隔）",
+    "note": "备注（可选）",
+    "deleteTerm": "删除术语",
+    "empty": "暂无术语。可手动新增，或从原文自动发现候选词。",
+    "preview": {
+      "title": "预览术语表应用",
+      "description": "确认对所有可见且未锁定译文块的批量替换。",
+      "empty": "未找到匹配的替换内容。",
+      "pageLabel": "第 {{number}} 页",
+      "confirm": "确认应用（{{count}}）",
+      "applied": "已更新 {{count}} 个文本图层"
+    },
+    "rules": {
+      "style": "翻译文风",
+      "styles": {
+        "default": "默认",
+        "natural": "自然口语",
+        "faithful": "忠实原文",
+        "light-novel": "轻小说"
+      },
+      "honorifics": "敬称策略",
+      "honorificsOptions": {
+        "auto": "自动",
+        "keep": "保留原文",
+        "localize": "本土化"
+      },
+      "sfx": "拟声词（SFX）",
+      "sfxOptions": {
+        "translate": "翻译",
+        "keep-original": "保留原文",
+        "annotate": "加注"
+      },
+      "instructions": "项目指令",
+      "instructionsPlaceholder": "填写语气、角色口癖或作品专属要求…"
+    },
+    "punctuation": {
+      "title": "中文标点规范化",
+      "enabled": "翻译为中文时自动规范标点",
+      "stripTrailingPeriod": "去除单句末尾句号（。）",
+      "normalizeEllipsis": "统一省略号（……）",
+      "cornerQuotes": "使用直角引号（」「 / 『』）",
+      "fullwidthPunctuation": "全角标点与空格清理",
+      "normalizePage": "规范化当前页",
+      "normalizeAll": "规范化全部页面",
+      "normalized": "已规范化 {{count}} 个文本图层",
+      "noneChanged": "没有需要规范化的文本图层"
+    }
+  },
   "history": {
     "close": "关闭历史记录",
     "opened": "打开时",
     "steps": {
       "add_layer": "新建图层",
       "add_text": "添加文字",
+      "apply_glossary": "应用术语表",
       "apply_style_to_page": "将样式应用到本页",
       "clone_stamp": "仿制图章",
       "delete_layers": "删除图层",
@@ -190,6 +272,7 @@
       "move": "移动",
       "move_layer": "移动图层",
       "move_page": "移动页面",
+      "normalize_punctuation": "规范化标点",
       "paint": "绘画",
       "perspective": "透视",
       "recognize": "OCR",

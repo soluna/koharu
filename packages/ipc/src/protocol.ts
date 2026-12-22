@@ -248,6 +248,14 @@ export type CharStyle = {
   tracking?: number | null
 }
 
+export type ChinesePunctuationConfig = {
+  enabled?: boolean
+  strip_trailing_period?: boolean
+  normalize_ellipsis?: boolean
+  corner_quotes?: boolean
+  fullwidth_punctuation?: boolean
+}
+
 /**  The app's theme colours the canvas draws with. */
 export type Colors = {
   /**  Around the page. */
@@ -489,6 +497,45 @@ export type Frame =
       }
     } & { box?: never })
 
+export type GlossaryCandidate = {
+  source: string
+  reason: string
+  evidence: GlossaryEvidence[]
+}
+
+export type GlossaryCategory =
+  | 'character'
+  | 'organization'
+  | 'place'
+  | 'item-skill'
+  | 'term'
+  | 'other'
+
+export type GlossaryEntry = {
+  id?: string
+  source?: string
+  target?: string
+  category?: GlossaryCategory
+  note?: string
+  aliases?: string[]
+}
+
+export type GlossaryEvidence = {
+  page: PageId
+  page_index: number
+  layer: LayerId
+  text: string
+}
+
+export type GlossaryReplacement = {
+  page: PageId
+  page_index: number
+  layer: LayerId
+  source_text: string
+  before: string
+  after: string
+}
+
 /**  A GPU a probe found, and what the runtime makes of it. */
 export type Gpu = {
   /**
@@ -539,6 +586,8 @@ export type History = {
    */
   current: number
 }
+
+export type HonorificsPolicy = 'auto' | 'keep' | 'localize'
 
 /**  An imported file, kept byte for byte. */
 export type Image = {
@@ -1162,6 +1211,15 @@ export type ProjectAnswer = {
 /**  A project, stored once when it is created. */
 export type ProjectId = string
 
+export type ProjectTranslationProfile = {
+  style?: TranslationStyle
+  honorifics?: HonorificsPolicy
+  sfx?: SfxPolicy
+  instructions?: string
+  punctuation?: ChinesePunctuationConfig
+  glossary?: GlossaryEntry[]
+}
+
 /**
  *  A text's map onto the page: an affine, as `Transform`, or one with
  *  Skia's perspective row `[g, h, i]` after it.
@@ -1386,6 +1444,8 @@ export type SessionKeyMapping = {
   name?: string
 }
 
+export type SfxPolicy = 'translate' | 'keep-original' | 'annotate'
+
 /**  A vector path with an optional fill and stroke, in page coordinates. */
 export type Shape = {
   path: Path
@@ -1599,6 +1659,8 @@ export type Transfer = {
  */
 export type Transform = [[number, number, number], [number, number, number]]
 
+export type TranslationStyle = 'default' | 'natural' | 'faithful' | 'light-novel'
+
 export type TranslatorConfig = {
   /**  A `vendor/model` reference, as koharu-llm connects one. */
   model?: string
@@ -1743,6 +1805,34 @@ export const commands = {
   /** Re-runs placement on every writable, visible translated block of `page` using the current renderer preferences as one undoable step. */
   relayoutPage: (page: PageId) =>
     runner('relayout_page', (options) => invoke<number>('relayout_page', { page }, options)),
+  /** Reads the open project's sidecar translation profile (`<project>.khr.translation.json`). */
+  getProjectTranslationProfile: () =>
+    runner('get_project_translation_profile', (options) =>
+      invoke<ProjectTranslationProfile>('get_project_translation_profile', {}, options),
+    ),
+  /** Persists the open project's sidecar translation profile atomically. */
+  saveProjectTranslationProfile: (profile: ProjectTranslationProfile) =>
+    runner('save_project_translation_profile', (options) =>
+      invoke<ProjectTranslationProfile>('save_project_translation_profile', { profile }, options),
+    ),
+  /** Scans the open project's source text for proper-noun glossary candidates. */
+  discoverGlossaryCandidates: () =>
+    runner('discover_glossary_candidates', (options) =>
+      invoke<GlossaryCandidate[]>('discover_glossary_candidates', {}, options),
+    ),
+  /** Previews glossary replacements across visible, unlocked translated blocks. */
+  previewGlossaryApply: (entries: GlossaryEntry[]) =>
+    runner('preview_glossary_apply', (options) =>
+      invoke<GlossaryReplacement[]>('preview_glossary_apply', { entries }, options),
+    ),
+  /** Applies glossary replacements as one undoable edit step. */
+  applyGlossary: (entries: GlossaryEntry[]) =>
+    runner('apply_glossary', (options) => invoke<number>('apply_glossary', { entries }, options)),
+  /** Normalizes Chinese manga punctuation on one page or all pages as one undoable edit step using the project profile's punctuation rules. */
+  normalizeChinesePunctuation: (page: PageId | null) =>
+    runner('normalize_chinese_punctuation', (options) =>
+      invoke<number>('normalize_chinese_punctuation', { page }, options),
+    ),
   /** Runs `prompt` on the open project, in its conversation, in place of the run going, and answers the run's id at once; `on_event` hears the run's events and how it ended. The model connects inside the run, so closing the project stops a connection as it stops a run. */
   runAgent: (prompt: string, onEvent: Channel<AgentEvent>) =>
     runner('run_agent', (options) => invoke<number>('run_agent', { prompt, onEvent }, options)),

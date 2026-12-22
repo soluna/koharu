@@ -169,12 +169,94 @@
     "title": "Galerie",
     "yourSeries": "Vos séries"
   },
+  "glossary": {
+    "title": "Glossaire",
+    "tabs": {
+      "terms": "Termes",
+      "rules": "Règles"
+    },
+    "addTerm": "Ajouter un terme",
+    "discover": "Détecter",
+    "discovering": "Analyse…",
+    "noCandidates": "Aucun nouveau candidat trouvé.",
+    "candidatesTitle": "Candidats détectés ({{count}})",
+    "adopt": "Adopter",
+    "reasons": {
+      "honorific": "Honorifique",
+      "self_introduction": "Présentation",
+      "self_introduction_part": "Partie du nom"
+    },
+    "apply": "Appliquer",
+    "applying": "Application…",
+    "save": "Enregistrer",
+    "saving": "Enregistrement…",
+    "saved": "Profil du projet enregistré",
+    "source": "Terme source",
+    "target": "Traduction",
+    "category": "Catégorie",
+    "categories": {
+      "character": "Personnage",
+      "organization": "Organisation",
+      "place": "Lieu",
+      "item-skill": "Objet / Compétence",
+      "term": "Terme",
+      "other": "Autre"
+    },
+    "aliases": "Alias (séparés par des virgules)",
+    "note": "Note (facultatif)",
+    "deleteTerm": "Supprimer le terme",
+    "empty": "Aucun terme pour le moment. Ajoutez-en un ou détectez des candidats.",
+    "preview": {
+      "title": "Aperçu du glossaire",
+      "description": "Vérifiez les remplacements dans les blocs traduits visibles et déverrouillés.",
+      "empty": "Aucun remplacement correspondant.",
+      "pageLabel": "Page {{number}}",
+      "confirm": "Confirmer ({{count}})",
+      "applied": "{{count}} calques texte mis à jour"
+    },
+    "rules": {
+      "style": "Style de traduction",
+      "styles": {
+        "default": "Par défaut",
+        "natural": "Dialogue naturel",
+        "faithful": "Fidèle",
+        "light-novel": "Light novel"
+      },
+      "honorifics": "Honorifiques",
+      "honorificsOptions": {
+        "auto": "Auto",
+        "keep": "Conserver",
+        "localize": "Localiser"
+      },
+      "sfx": "Onomatopées (SFX)",
+      "sfxOptions": {
+        "translate": "Traduire",
+        "keep-original": "Conserver",
+        "annotate": "Annoter"
+      },
+      "instructions": "Instructions du projet",
+      "instructionsPlaceholder": "Ton, voix des personnages ou consignes de la série…"
+    },
+    "punctuation": {
+      "title": "Ponctuation chinoise",
+      "enabled": "Normaliser automatiquement le chinois",
+      "stripTrailingPeriod": "Retirer le point final unique (。)",
+      "normalizeEllipsis": "Normaliser les points de suspension (……)",
+      "cornerQuotes": "Guillemets d'angle (「」 / 『』)",
+      "fullwidthPunctuation": "Ponctuation pleine chasse et espaces",
+      "normalizePage": "Normaliser la page active",
+      "normalizeAll": "Normaliser toutes les pages",
+      "normalized": "{{count}} calques texte normalisés",
+      "noneChanged": "Aucun calque à normaliser"
+    }
+  },
   "history": {
     "close": "Fermer l’historique",
     "opened": "À l’ouverture",
     "steps": {
       "add_layer": "Nouveau calque",
       "add_text": "Ajouter du texte",
+      "apply_glossary": "Appliquer le glossaire",
       "apply_style_to_page": "Appliquer le style à la page",
       "clone_stamp": "Tampon de duplication",
       "delete_layers": "Supprimer des calques",
@@ -190,6 +272,7 @@
       "move": "Déplacer",
       "move_layer": "Déplacer des calques",
       "move_page": "Déplacer la page",
+      "normalize_punctuation": "Normaliser la ponctuation",
       "paint": "Peindre",
       "perspective": "Perspective",
       "recognize": "OCR",

@@ -169,12 +169,94 @@
     "title": "갤러리",
     "yourSeries": "내 시리즈"
   },
+  "glossary": {
+    "title": "용어집",
+    "tabs": {
+      "terms": "용어",
+      "rules": "규칙"
+    },
+    "addTerm": "용어 추가",
+    "discover": "후보 찾기",
+    "discovering": "검색 중…",
+    "noCandidates": "새 용어 후보를 찾지 못했습니다.",
+    "candidatesTitle": "발견된 후보 ({{count}})",
+    "adopt": "채택",
+    "reasons": {
+      "honorific": "경칭",
+      "self_introduction": "자기소개",
+      "self_introduction_part": "이름 일부"
+    },
+    "apply": "적용",
+    "applying": "적용 중…",
+    "save": "저장",
+    "saving": "저장 중…",
+    "saved": "프로젝트 프로필이 저장되었습니다",
+    "source": "원문 용어",
+    "target": "번역어",
+    "category": "분류",
+    "categories": {
+      "character": "캐릭터",
+      "organization": "조직",
+      "place": "장소",
+      "item-skill": "아이템 / 스킬",
+      "term": "용어",
+      "other": "기타"
+    },
+    "aliases": "별칭 (쉼표로 구분)",
+    "note": "메모 (선택)",
+    "deleteTerm": "용어 삭제",
+    "empty": "등록된 용어가 없습니다. 추가하거나 원문에서 후보를 찾아보세요.",
+    "preview": {
+      "title": "용어집 적용 미리보기",
+      "description": "표시되어 있고 잠기지 않은 번역 블록의 일괄 치환을 확인합니다.",
+      "empty": "일치하는 치환 항목이 없습니다.",
+      "pageLabel": "페이지 {{number}}",
+      "confirm": "적용 확인 ({{count}})",
+      "applied": "{{count}}개 텍스트 레이어를 업데이트했습니다"
+    },
+    "rules": {
+      "style": "번역 문체",
+      "styles": {
+        "default": "기본",
+        "natural": "자연스러운 대화체",
+        "faithful": "원문 충실",
+        "light-novel": "라이트 노벨"
+      },
+      "honorifics": "경칭 정책",
+      "honorificsOptions": {
+        "auto": "자동",
+        "keep": "원문 유지",
+        "localize": "현지화"
+      },
+      "sfx": "효과음 (SFX)",
+      "sfxOptions": {
+        "translate": "번역",
+        "keep-original": "원문 유지",
+        "annotate": "주석 추가"
+      },
+      "instructions": "프로젝트 지침",
+      "instructionsPlaceholder": "어조, 캐릭터 말투 또는 작품별 지침…"
+    },
+    "punctuation": {
+      "title": "중국어 문장부호 정규화",
+      "enabled": "중국어 출력 자동 정규화",
+      "stripTrailingPeriod": "단일 문장 끝 마침표(。) 제거",
+      "normalizeEllipsis": "말줄임표 통일(……)",
+      "cornerQuotes": "꺾쇠 따옴표(「」 / 『』)",
+      "fullwidthPunctuation": "전각 문장부호 및 공백 정리",
+      "normalizePage": "현재 페이지 정규화",
+      "normalizeAll": "모든 페이지 정규화",
+      "normalized": "{{count}}개 텍스트 레이어를 정규화했습니다",
+      "noneChanged": "정규화가 필요한 텍스트 레이어가 없습니다"
+    }
+  },
   "history": {
     "close": "작업 내역 닫기",
     "opened": "열었을 때",
     "steps": {
       "add_layer": "새 레이어",
       "add_text": "텍스트 추가",
+      "apply_glossary": "용어집 적용",
       "apply_style_to_page": "페이지에 스타일 적용",
       "clone_stamp": "복제 도장",
       "delete_layers": "레이어 삭제",
@@ -190,6 +272,7 @@
       "move": "이동",
       "move_layer": "레이어 이동",
       "move_page": "페이지 이동",
+      "normalize_punctuation": "문장부호 정규화",
       "paint": "칠하기",
       "perspective": "원근",
       "recognize": "OCR",

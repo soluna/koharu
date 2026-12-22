@@ -169,12 +169,94 @@
     "title": "Галерея",
     "yourSeries": "Ваши серии"
   },
+  "glossary": {
+    "title": "Глоссарий",
+    "tabs": {
+      "terms": "Термины",
+      "rules": "Правила"
+    },
+    "addTerm": "Добавить термин",
+    "discover": "Найти",
+    "discovering": "Поиск…",
+    "noCandidates": "Новые кандидаты не найдены.",
+    "candidatesTitle": "Найденные кандидаты ({{count}})",
+    "adopt": "Добавить",
+    "reasons": {
+      "honorific": "Суффикс",
+      "self_introduction": "Представление",
+      "self_introduction_part": "Часть имени"
+    },
+    "apply": "Применить",
+    "applying": "Применение…",
+    "save": "Сохранить",
+    "saving": "Сохранение…",
+    "saved": "Профиль проекта сохранён",
+    "source": "Исходный термин",
+    "target": "Перевод",
+    "category": "Категория",
+    "categories": {
+      "character": "Персонаж",
+      "organization": "Организация",
+      "place": "Место",
+      "item-skill": "Предмет / Навык",
+      "term": "Термин",
+      "other": "Другое"
+    },
+    "aliases": "Варианты (через запятую)",
+    "note": "Примечание (необязательно)",
+    "deleteTerm": "Удалить термин",
+    "empty": "Терминов пока нет. Добавьте вручную или найдите в оригинале.",
+    "preview": {
+      "title": "Предпросмотр глоссария",
+      "description": "Проверьте замены в видимых и разблокированных блоках перевода.",
+      "empty": "Совпадающих замен не найдено.",
+      "pageLabel": "Страница {{number}}",
+      "confirm": "Применить ({{count}})",
+      "applied": "Обновлено текстовых слоёв: {{count}}"
+    },
+    "rules": {
+      "style": "Стиль перевода",
+      "styles": {
+        "default": "По умолчанию",
+        "natural": "Естественный диалог",
+        "faithful": "Точный",
+        "light-novel": "Ранобэ"
+      },
+      "honorifics": "Гоноративы",
+      "honorificsOptions": {
+        "auto": "Авто",
+        "keep": "Сохранять",
+        "localize": "Адаптировать"
+      },
+      "sfx": "Звуковые эффекты (SFX)",
+      "sfxOptions": {
+        "translate": "Переводить",
+        "keep-original": "Оставлять оригинал",
+        "annotate": "Пояснять"
+      },
+      "instructions": "Инструкции проекта",
+      "instructionsPlaceholder": "Тон, манера речи персонажей или правила серии…"
+    },
+    "punctuation": {
+      "title": "Китайская пунктуация",
+      "enabled": "Автонормализация китайского текста",
+      "stripTrailingPeriod": "Убирать одиночную точку в конце (。)",
+      "normalizeEllipsis": "Нормализовать многоточие (……)",
+      "cornerQuotes": "Угловые кавычки (「」 / 『』)",
+      "fullwidthPunctuation": "Полноширинная пунктуация и пробелы",
+      "normalizePage": "Нормализовать текущую страницу",
+      "normalizeAll": "Нормализовать все страницы",
+      "normalized": "Нормализовано слоёв: {{count}}",
+      "noneChanged": "Слои не требуют нормализации"
+    }
+  },
   "history": {
     "close": "Закрыть историю",
     "opened": "При открытии",
     "steps": {
       "add_layer": "Новый слой",
       "add_text": "Добавление текста",
+      "apply_glossary": "Применить глоссарий",
       "apply_style_to_page": "Применить стиль ко всей странице",
       "clone_stamp": "Штамп",
       "delete_layers": "Удаление слоёв",
@@ -190,6 +272,7 @@
       "move": "Перемещение",
       "move_layer": "Перемещение слоёв",
       "move_page": "Перемещение страницы",
+      "normalize_punctuation": "Нормализовать пунктуацию",
       "paint": "Рисование",
       "perspective": "Перспектива",
       "recognize": "OCR",

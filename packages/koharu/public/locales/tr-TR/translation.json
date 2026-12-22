@@ -169,12 +169,94 @@
     "title": "Galeri",
     "yourSeries": "Serileriniz"
   },
+  "glossary": {
+    "title": "Sözlük",
+    "tabs": {
+      "terms": "Terimler",
+      "rules": "Kurallar"
+    },
+    "addTerm": "Terim ekle",
+    "discover": "Keşfet",
+    "discovering": "Taranıyor…",
+    "noCandidates": "Yeni terim adayı bulunamadı.",
+    "candidatesTitle": "Bulunan adaylar ({{count}})",
+    "adopt": "Ekle",
+    "reasons": {
+      "honorific": "Saygı eki",
+      "self_introduction": "Tanıtım",
+      "self_introduction_part": "İsim parçası"
+    },
+    "apply": "Uygula",
+    "applying": "Uygulanıyor…",
+    "save": "Kaydet",
+    "saving": "Kaydediliyor…",
+    "saved": "Proje profili kaydedildi",
+    "source": "Kaynak terim",
+    "target": "Çeviri",
+    "category": "Kategori",
+    "categories": {
+      "character": "Karakter",
+      "organization": "Kuruluş",
+      "place": "Yer",
+      "item-skill": "Eşya / Yetenek",
+      "term": "Terim",
+      "other": "Diğer"
+    },
+    "aliases": "Alternatifler (virgülle ayrılmış)",
+    "note": "Not (isteğe bağlı)",
+    "deleteTerm": "Terimi sil",
+    "empty": "Henüz terim yok. Ekleyin veya kaynak metinden aday keşfedin.",
+    "preview": {
+      "title": "Sözlük uygulama önizlemesi",
+      "description": "Görünür ve kilitsiz çeviri bloklarındaki değişiklikleri inceleyin.",
+      "empty": "Eşleşen değişiklik bulunamadı.",
+      "pageLabel": "Sayfa {{number}}",
+      "confirm": "Onayla ({{count}})",
+      "applied": "{{count}} metin katmanı güncellendi"
+    },
+    "rules": {
+      "style": "Çeviri stili",
+      "styles": {
+        "default": "Varsayılan",
+        "natural": "Doğal diyalog",
+        "faithful": "Sadık",
+        "light-novel": "Hafif roman"
+      },
+      "honorifics": "Saygı ekleri",
+      "honorificsOptions": {
+        "auto": "Otomatik",
+        "keep": "Orijinali koru",
+        "localize": "Yerelleştir"
+      },
+      "sfx": "Ses efektleri (SFX)",
+      "sfxOptions": {
+        "translate": "Çevir",
+        "keep-original": "Orijinali koru",
+        "annotate": "Açıklama ekle"
+      },
+      "instructions": "Proje yönergeleri",
+      "instructionsPlaceholder": "Üslup, karakter dili veya seriye özel kurallar…"
+    },
+    "punctuation": {
+      "title": "Çince noktalama",
+      "enabled": "Çince çıktıyı otomatik düzenle",
+      "stripTrailingPeriod": "Tek sondaki noktayı kaldır (。)",
+      "normalizeEllipsis": "Üç noktayı düzenle (……)",
+      "cornerQuotes": "Köşeli tırnaklar (「」 / 『』)",
+      "fullwidthPunctuation": "Tam genişlik noktalama ve boşluklar",
+      "normalizePage": "Geçerli sayfayı düzenle",
+      "normalizeAll": "Tüm sayfaları düzenle",
+      "normalized": "{{count}} metin katmanı düzenlendi",
+      "noneChanged": "Düzenlenecek metin katmanı yok"
+    }
+  },
   "history": {
     "close": "Geçmişi kapat",
     "opened": "Açıldığında",
     "steps": {
       "add_layer": "Yeni katman",
       "add_text": "Metin ekle",
+      "apply_glossary": "Sözlüğü uygula",
       "apply_style_to_page": "Stili sayfaya uygula",
       "clone_stamp": "Klon Damgası",
       "delete_layers": "Katmanları sil",
@@ -190,6 +272,7 @@
       "move": "Taşı",
       "move_layer": "Katmanları taşı",
       "move_page": "Sayfayı taşı",
+      "normalize_punctuation": "Noktalamayı düzenle",
       "paint": "Boya",
       "perspective": "Perspektif",
       "recognize": "OCR",

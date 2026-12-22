@@ -90,6 +90,7 @@ function receiveProject(name: string | null): void {
     // A chapter loads only into the project that's open.
     useKoharuStore.setState({ loading: null })
     queryClient.removeQueries({ queryKey: thumbnailKey })
+    queryClient.removeQueries({ queryKey: ['project-translation-profile'] })
   }
   if (name === null) {
     queryClient.setQueryData(projectKey, null)

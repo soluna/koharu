@@ -15,6 +15,7 @@ mod preferences;
 mod processing;
 mod project;
 mod scene;
+mod translation;
 
 use serde::Serialize;
 use specta::{
@@ -79,6 +80,12 @@ pub fn handler() -> impl Fn(Invoke<CefRuntime>) -> bool + Send + Sync + 'static 
         processing::unload,
         processing::get_pipeline_events,
         processing::relayout_page,
+        translation::get_project_translation_profile,
+        translation::save_project_translation_profile,
+        translation::discover_glossary_candidates,
+        translation::preview_glossary_apply,
+        translation::apply_glossary,
+        translation::normalize_chinese_punctuation,
         agent::run_agent,
         agent::stop_agent,
         agent::reset_agent,
@@ -179,6 +186,12 @@ pub fn bindings(types: &mut Types) -> Vec<Function> {
         processing::unload,
         processing::get_pipeline_events,
         processing::relayout_page,
+        translation::get_project_translation_profile,
+        translation::save_project_translation_profile,
+        translation::discover_glossary_candidates,
+        translation::preview_glossary_apply,
+        translation::apply_glossary,
+        translation::normalize_chinese_punctuation,
         agent::run_agent,
         agent::stop_agent,
         agent::reset_agent,

@@ -169,12 +169,94 @@
     "title": "圖庫",
     "yourSeries": "你的系列"
   },
+  "glossary": {
+    "title": "術語",
+    "tabs": {
+      "terms": "術語",
+      "rules": "規則"
+    },
+    "addTerm": "新增術語",
+    "discover": "發掘候選",
+    "discovering": "掃描中…",
+    "noCandidates": "未發現新的候選術語。",
+    "candidatesTitle": "發現的候選術語（{{count}}）",
+    "adopt": "採用",
+    "reasons": {
+      "honorific": "敬稱",
+      "self_introduction": "自我介紹",
+      "self_introduction_part": "姓名片段"
+    },
+    "apply": "套用",
+    "applying": "套用中…",
+    "save": "儲存",
+    "saving": "儲存中…",
+    "saved": "專案設定已儲存",
+    "source": "原文術語",
+    "target": "譯名",
+    "category": "分類",
+    "categories": {
+      "character": "角色",
+      "organization": "組織",
+      "place": "地點",
+      "item-skill": "道具 / 技能",
+      "term": "術語",
+      "other": "其他"
+    },
+    "aliases": "別名（逗號分隔）",
+    "note": "備註（選填）",
+    "deleteTerm": "刪除術語",
+    "empty": "尚無術語。可手動新增，或從原文自動發掘候選詞。",
+    "preview": {
+      "title": "預覽術語表套用",
+      "description": "確認對所有可見且未鎖定譯文區塊的批次替換。",
+      "empty": "未找到相符的替換內容。",
+      "pageLabel": "第 {{number}} 頁",
+      "confirm": "確認套用（{{count}}）",
+      "applied": "已更新 {{count}} 個文字圖層"
+    },
+    "rules": {
+      "style": "翻譯文風",
+      "styles": {
+        "default": "預設",
+        "natural": "自然口語",
+        "faithful": "忠實原文",
+        "light-novel": "輕小說"
+      },
+      "honorifics": "敬稱策略",
+      "honorificsOptions": {
+        "auto": "自動",
+        "keep": "保留原文",
+        "localize": "在地化"
+      },
+      "sfx": "擬聲詞（SFX）",
+      "sfxOptions": {
+        "translate": "翻譯",
+        "keep-original": "保留原文",
+        "annotate": "加註"
+      },
+      "instructions": "專案指令",
+      "instructionsPlaceholder": "填寫語氣、角色口癖或作品專屬要求…"
+    },
+    "punctuation": {
+      "title": "中文標點規範化",
+      "enabled": "翻譯為中文時自動規範標點",
+      "stripTrailingPeriod": "移除單句句尾句號（。）",
+      "normalizeEllipsis": "統一刪節號（……）",
+      "cornerQuotes": "使用直角引號（「」 / 『』）",
+      "fullwidthPunctuation": "全形標點與空白清理",
+      "normalizePage": "規範化目前頁面",
+      "normalizeAll": "規範化所有頁面",
+      "normalized": "已規範化 {{count}} 個文字圖層",
+      "noneChanged": "沒有需要規範化的文字圖層"
+    }
+  },
   "history": {
     "close": "關閉步驟記錄",
     "opened": "開啟時",
     "steps": {
       "add_layer": "新增圖層",
       "add_text": "新增文字",
+      "apply_glossary": "套用術語表",
       "apply_style_to_page": "將樣式套用至本頁",
       "clone_stamp": "仿製印章",
       "delete_layers": "刪除圖層",
@@ -190,6 +272,7 @@
       "move": "移動",
       "move_layer": "移動圖層",
       "move_page": "移動頁面",
+      "normalize_punctuation": "規範化標點",
       "paint": "繪製",
       "perspective": "透視",
       "recognize": "OCR",

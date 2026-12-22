@@ -20,5 +20,12 @@ pub use stages::{
     detect::{Detector, DetectorConfig, Thresholds},
     inpaint::{Inpainter, InpainterConfig},
     recognize::{Recognizer, RecognizerConfig},
-    translate::{TranslatorConfig, relayout_page},
+    translate::{
+        ChinesePunctuationConfig, GlossaryCandidate, GlossaryCategory, GlossaryEntry,
+        GlossaryEvidence, GlossaryReplacement, HonorificsPolicy, ProjectTranslationProfile,
+        SfxPolicy, TranslationStyle, TranslatorConfig, build_glossary_apply_ops,
+        discover_glossary_candidates, load_project_profile, normalize_chinese_text,
+        normalize_punctuation_ops, preview_glossary_apply, relayout_page, save_project_profile,
+        sidecar_path,
+    },
 };

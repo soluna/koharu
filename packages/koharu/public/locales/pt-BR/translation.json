@@ -169,12 +169,94 @@
     "title": "Galeria",
     "yourSeries": "Suas séries"
   },
+  "glossary": {
+    "title": "Glossário",
+    "tabs": {
+      "terms": "Termos",
+      "rules": "Regras"
+    },
+    "addTerm": "Adicionar termo",
+    "discover": "Descobrir",
+    "discovering": "Buscando…",
+    "noCandidates": "Nenhum novo candidato encontrado.",
+    "candidatesTitle": "Candidatos encontrados ({{count}})",
+    "adopt": "Adotar",
+    "reasons": {
+      "honorific": "Honorífico",
+      "self_introduction": "Apresentação",
+      "self_introduction_part": "Parte do nome"
+    },
+    "apply": "Aplicar",
+    "applying": "Aplicando…",
+    "save": "Salvar",
+    "saving": "Salvando…",
+    "saved": "Perfil do projeto salvo",
+    "source": "Termo original",
+    "target": "Tradução",
+    "category": "Categoria",
+    "categories": {
+      "character": "Personagem",
+      "organization": "Organização",
+      "place": "Lugar",
+      "item-skill": "Item / Habilidade",
+      "term": "Termo",
+      "other": "Outro"
+    },
+    "aliases": "Apelidos (separados por vírgula)",
+    "note": "Nota (opcional)",
+    "deleteTerm": "Excluir termo",
+    "empty": "Nenhum termo ainda. Adicione um ou descubra candidatos no texto original.",
+    "preview": {
+      "title": "Prévia do glossário",
+      "description": "Revise as substituições nos blocos traduzidos visíveis e desbloqueados.",
+      "empty": "Nenhuma substituição encontrada.",
+      "pageLabel": "Página {{number}}",
+      "confirm": "Confirmar ({{count}})",
+      "applied": "{{count}} camadas de texto atualizadas"
+    },
+    "rules": {
+      "style": "Estilo de tradução",
+      "styles": {
+        "default": "Padrão",
+        "natural": "Diálogo natural",
+        "faithful": "Fiel",
+        "light-novel": "Light novel"
+      },
+      "honorifics": "Honoríficos",
+      "honorificsOptions": {
+        "auto": "Automático",
+        "keep": "Manter original",
+        "localize": "Localizar"
+      },
+      "sfx": "Onomatopeias (SFX)",
+      "sfxOptions": {
+        "translate": "Traduzir",
+        "keep-original": "Manter original",
+        "annotate": "Anotar"
+      },
+      "instructions": "Instruções do projeto",
+      "instructionsPlaceholder": "Tom, voz dos personagens ou orientações da série…"
+    },
+    "punctuation": {
+      "title": "Pontuação chinesa",
+      "enabled": "Normalizar saída em chinês automaticamente",
+      "stripTrailingPeriod": "Remover ponto final único (。)",
+      "normalizeEllipsis": "Normalizar reticências (……)",
+      "cornerQuotes": "Aspas de canto (「」 / 『』)",
+      "fullwidthPunctuation": "Pontuação de largura total e espaços",
+      "normalizePage": "Normalizar página atual",
+      "normalizeAll": "Normalizar todas as páginas",
+      "normalized": "{{count}} camadas de texto normalizadas",
+      "noneChanged": "Nenhuma camada precisou de normalização"
+    }
+  },
   "history": {
     "close": "Fechar histórico",
     "opened": "Ao abrir",
     "steps": {
       "add_layer": "Nova camada",
       "add_text": "Adicionar texto",
+      "apply_glossary": "Aplicar glossário",
       "apply_style_to_page": "Aplicar estilo à página",
       "clone_stamp": "Carimbo",
       "delete_layers": "Excluir camadas",
@@ -190,6 +272,7 @@
       "move": "Mover",
       "move_layer": "Mover camadas",
       "move_page": "Mover página",
+      "normalize_punctuation": "Normalizar pontuação",
       "paint": "Pintar",
       "perspective": "Perspectiva",
       "recognize": "OCR",

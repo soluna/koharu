@@ -169,12 +169,94 @@
     "title": "المعرض",
     "yourSeries": "سلاسلك"
   },
+  "glossary": {
+    "title": "المسرد",
+    "tabs": {
+      "terms": "المصطلحات",
+      "rules": "القواعد"
+    },
+    "addTerm": "إضافة مصطلح",
+    "discover": "اكتشاف",
+    "discovering": "جارٍ الفحص…",
+    "noCandidates": "لم يُعثر على مصطلحات مرشحة جديدة.",
+    "candidatesTitle": "المرشحون المكتشفون ({{count}})",
+    "adopt": "اعتماد",
+    "reasons": {
+      "honorific": "لقب احترام",
+      "self_introduction": "تعريف بالنفس",
+      "self_introduction_part": "جزء من الاسم"
+    },
+    "apply": "تطبيق",
+    "applying": "جارٍ التطبيق…",
+    "save": "حفظ",
+    "saving": "جارٍ الحفظ…",
+    "saved": "تم حفظ ملف إعدادات المشروع",
+    "source": "المصطلح الأصلي",
+    "target": "الترجمة",
+    "category": "الفئة",
+    "categories": {
+      "character": "شخصية",
+      "organization": "منظمة",
+      "place": "مكان",
+      "item-skill": "أداة / مهارة",
+      "term": "مصطلح",
+      "other": "أخرى"
+    },
+    "aliases": "الأسماء البديلة (مفصولة بفواصل)",
+    "note": "ملاحظة (اختياري)",
+    "deleteTerm": "حذف المصطلح",
+    "empty": "لا توجد مصطلحات بعد. أضف مصطلحًا أو اكتشف المرشحين من النص الأصلي.",
+    "preview": {
+      "title": "معاينة تطبيق المسرد",
+      "description": "راجع الاستبدالات في كتل الترجمة المرئية وغير المقفلة.",
+      "empty": "لم يُعثر على استبدالات مطابقة.",
+      "pageLabel": "الصفحة {{number}}",
+      "confirm": "تأكيد التطبيق ({{count}})",
+      "applied": "تم تحديث {{count}} طبقة نصية"
+    },
+    "rules": {
+      "style": "أسلوب الترجمة",
+      "styles": {
+        "default": "افتراضي",
+        "natural": "حوار طبيعي",
+        "faithful": "أمين للأصل",
+        "light-novel": "رواية خفيفة"
+      },
+      "honorifics": "ألقاب الاحترام",
+      "honorificsOptions": {
+        "auto": "تلقائي",
+        "keep": "إبقاء الأصل",
+        "localize": "توطين"
+      },
+      "sfx": "المؤثرات الصوتية (SFX)",
+      "sfxOptions": {
+        "translate": "ترجمة",
+        "keep-original": "إبقاء الأصل",
+        "annotate": "إضافة شرح"
+      },
+      "instructions": "تعليمات المشروع",
+      "instructionsPlaceholder": "النبرة، أسلوب الشخصيات أو قواعد العمل…"
+    },
+    "punctuation": {
+      "title": "علامات الترقيم الصينية",
+      "enabled": "توحيد النص الصيني تلقائيًا",
+      "stripTrailingPeriod": "إزالة النقطة المفردة في النهاية (。)",
+      "normalizeEllipsis": "توحيد علامة الحذف (……)",
+      "cornerQuotes": "علامات اقتباس زاوية (「」 / 『』)",
+      "fullwidthPunctuation": "علامات ترقيم كاملة العرض وتنظيف المسافات",
+      "normalizePage": "توحيد الصفحة الحالية",
+      "normalizeAll": "توحيد جميع الصفحات",
+      "normalized": "تم توحيد {{count}} طبقة نصية",
+      "noneChanged": "لا توجد طبقات نصية تحتاج إلى توحيد"
+    }
+  },
   "history": {
     "close": "إغلاق السجل",
     "opened": "عند الفتح",
     "steps": {
       "add_layer": "طبقة جديدة",
       "add_text": "إضافة نص",
+      "apply_glossary": "تطبيق المسرد",
       "apply_style_to_page": "تطبيق النمط على الصفحة",
       "clone_stamp": "ختم النسخ",
       "delete_layers": "حذف الطبقات",
@@ -190,6 +272,7 @@
       "move": "نقل",
       "move_layer": "نقل الطبقات",
       "move_page": "نقل الصفحة",
+      "normalize_punctuation": "توحيد علامات الترقيم",
       "paint": "رسم",
       "perspective": "منظور",
       "recognize": "OCR",

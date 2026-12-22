@@ -169,12 +169,94 @@
     "title": "ギャラリー",
     "yourSeries": "あなたのシリーズ"
   },
+  "glossary": {
+    "title": "用語集",
+    "tabs": {
+      "terms": "用語",
+      "rules": "ルール"
+    },
+    "addTerm": "用語を追加",
+    "discover": "候補を検出",
+    "discovering": "検出中…",
+    "noCandidates": "新しい用語候補は見つかりませんでした。",
+    "candidatesTitle": "検出された候補（{{count}}）",
+    "adopt": "採用",
+    "reasons": {
+      "honorific": "敬称",
+      "self_introduction": "自己紹介",
+      "self_introduction_part": "名前の一部"
+    },
+    "apply": "適用",
+    "applying": "適用中…",
+    "save": "保存",
+    "saving": "保存中…",
+    "saved": "プロジェクト設定を保存しました",
+    "source": "原語",
+    "target": "訳語",
+    "category": "分類",
+    "categories": {
+      "character": "キャラクター",
+      "organization": "組織",
+      "place": "地名",
+      "item-skill": "アイテム・技",
+      "term": "用語",
+      "other": "その他"
+    },
+    "aliases": "別名（カンマ区切り）",
+    "note": "メモ（任意）",
+    "deleteTerm": "用語を削除",
+    "empty": "用語がまだありません。追加するか原文から候補を検出してください。",
+    "preview": {
+      "title": "用語集の適用プレビュー",
+      "description": "表示中でロックされていない翻訳ブロックへの一括置換を確認します。",
+      "empty": "一致する置換対象はありません。",
+      "pageLabel": "ページ {{number}}",
+      "confirm": "適用を確定（{{count}}）",
+      "applied": "{{count}} 件のテキストレイヤーを更新しました"
+    },
+    "rules": {
+      "style": "翻訳スタイル",
+      "styles": {
+        "default": "デフォルト",
+        "natural": "自然な会話",
+        "faithful": "原文重視",
+        "light-novel": "ライトノベル"
+      },
+      "honorifics": "敬称ポリシー",
+      "honorificsOptions": {
+        "auto": "自動",
+        "keep": "そのまま残す",
+        "localize": "ローカライズ"
+      },
+      "sfx": "擬音語（SFX）",
+      "sfxOptions": {
+        "translate": "翻訳する",
+        "keep-original": "原文を残す",
+        "annotate": "注釈を付ける"
+      },
+      "instructions": "プロジェクト指示",
+      "instructionsPlaceholder": "口調、キャラ付け、作品固有のルールなど…"
+    },
+    "punctuation": {
+      "title": "中国語句読点の正規化",
+      "enabled": "中国語出力を自動正規化",
+      "stripTrailingPeriod": "単文末の句点（。）を削除",
+      "normalizeEllipsis": "三点リーダーを統一（……）",
+      "cornerQuotes": "かぎ括弧を使用（「」 / 『』）",
+      "fullwidthPunctuation": "全角句読点と空白を整形",
+      "normalizePage": "現在のページを正規化",
+      "normalizeAll": "全ページを正規化",
+      "normalized": "{{count}} 件のテキストレイヤーを正規化しました",
+      "noneChanged": "正規化が必要なテキストはありませんでした"
+    }
+  },
   "history": {
     "close": "ヒストリーを閉じる",
     "opened": "開いた状態",
     "steps": {
       "add_layer": "新規レイヤー",
       "add_text": "テキストを追加",
+      "apply_glossary": "用語集を適用",
       "apply_style_to_page": "スタイルをページ全体に適用",
       "clone_stamp": "コピースタンプ",
       "delete_layers": "レイヤーを削除",
@@ -190,6 +272,7 @@
       "move": "移動",
       "move_layer": "レイヤーを移動",
       "move_page": "ページを移動",
+      "normalize_punctuation": "句読点を正規化",
       "paint": "ペイント",
       "perspective": "遠近法",
       "recognize": "OCR",

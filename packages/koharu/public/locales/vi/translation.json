@@ -169,12 +169,94 @@
     "title": "Thư viện truyện",
     "yourSeries": "Truyện của bạn"
   },
+  "glossary": {
+    "title": "Thuật ngữ",
+    "tabs": {
+      "terms": "Thuật ngữ",
+      "rules": "Quy tắc"
+    },
+    "addTerm": "Thêm thuật ngữ",
+    "discover": "Phát hiện",
+    "discovering": "Đang quét…",
+    "noCandidates": "Không tìm thấy ứng viên mới.",
+    "candidatesTitle": "Ứng viên phát hiện ({{count}})",
+    "adopt": "Chọn",
+    "reasons": {
+      "honorific": "Kính ngữ",
+      "self_introduction": "Tự giới thiệu",
+      "self_introduction_part": "Một phần tên"
+    },
+    "apply": "Áp dụng",
+    "applying": "Đang áp dụng…",
+    "save": "Lưu",
+    "saving": "Đang lưu…",
+    "saved": "Đã lưu cấu hình dự án",
+    "source": "Thuật ngữ gốc",
+    "target": "Bản dịch",
+    "category": "Phân loại",
+    "categories": {
+      "character": "Nhân vật",
+      "organization": "Tổ chức",
+      "place": "Địa điểm",
+      "item-skill": "Vật phẩm / Kỹ năng",
+      "term": "Thuật ngữ",
+      "other": "Khác"
+    },
+    "aliases": "Bí danh (cách nhau bằng dấu phẩy)",
+    "note": "Ghi chú (tùy chọn)",
+    "deleteTerm": "Xóa thuật ngữ",
+    "empty": "Chưa có thuật ngữ nào. Thêm mới hoặc phát hiện từ văn bản gốc.",
+    "preview": {
+      "title": "Xem trước áp dụng thuật ngữ",
+      "description": "Kiểm tra các thay thế trên các khối dịch hiển thị và chưa khóa.",
+      "empty": "Không tìm thấy thay thế phù hợp.",
+      "pageLabel": "Trang {{number}}",
+      "confirm": "Xác nhận ({{count}})",
+      "applied": "Đã cập nhật {{count}} lớp văn bản"
+    },
+    "rules": {
+      "style": "Phong cách dịch",
+      "styles": {
+        "default": "Mặc định",
+        "natural": "Hội thoại tự nhiên",
+        "faithful": "Sát nghĩa",
+        "light-novel": "Light novel"
+      },
+      "honorifics": "Kính ngữ",
+      "honorificsOptions": {
+        "auto": "Tự động",
+        "keep": "Giữ nguyên",
+        "localize": "Bản địa hóa"
+      },
+      "sfx": "Từ tượng thanh (SFX)",
+      "sfxOptions": {
+        "translate": "Dịch",
+        "keep-original": "Giữ nguyên",
+        "annotate": "Chú thích"
+      },
+      "instructions": "Hướng dẫn dự án",
+      "instructionsPlaceholder": "Giọng điệu, cách xưng hô hoặc quy ước riêng…"
+    },
+    "punctuation": {
+      "title": "Dấu câu tiếng Trung",
+      "enabled": "Tự động chuẩn hóa tiếng Trung",
+      "stripTrailingPeriod": "Bỏ dấu chấm đơn ở cuối (。)",
+      "normalizeEllipsis": "Chuẩn hóa dấu ba chấm (……)",
+      "cornerQuotes": "Ngoặc vuông góc (「」 / 『』)",
+      "fullwidthPunctuation": "Dấu câu toàn chiều rộng & khoảng trắng",
+      "normalizePage": "Chuẩn hóa trang hiện tại",
+      "normalizeAll": "Chuẩn hóa tất cả trang",
+      "normalized": "Đã chuẩn hóa {{count}} lớp văn bản",
+      "noneChanged": "Không có lớp văn bản nào cần chuẩn hóa"
+    }
+  },
   "history": {
     "close": "Đóng lịch sử",
     "opened": "Đã mở",
     "steps": {
       "add_layer": "Tạo lớp",
       "add_text": "Thêm chữ",
+      "apply_glossary": "Áp dụng bảng thuật ngữ",
       "apply_style_to_page": "Áp dụng kiểu cho trang",
       "clone_stamp": "Dấu nhân bản",
       "delete_layers": "Xóa lớp",
@@ -190,6 +272,7 @@
       "move": "Di chuyển",
       "move_layer": "Di chuyển lớp",
       "move_page": "Di chuyển trang",
+      "normalize_punctuation": "Chuẩn hóa dấu câu",
       "paint": "Vẽ",
       "perspective": "Phối cảnh",
       "recognize": "Nhận dạng chữ (OCR)",

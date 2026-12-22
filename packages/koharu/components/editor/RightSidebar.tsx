@@ -1,9 +1,10 @@
 'use client'
 
-import { BookOpenText, Bot, Layers3 } from 'lucide-react'
+import { BookMarked, BookOpenText, Bot, Layers3 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { AgentPanel } from '@/components/editor/AgentPanel'
+import { GlossaryPanel } from '@/components/editor/GlossaryPanel'
 import { LayersPanel } from '@/components/editor/LayersPanel'
 import { StoryPanel } from '@/components/editor/StoryPanel'
 import { openFind } from '@/lib/find'
@@ -15,11 +16,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@koharu/ui/components/t
 const tabs = [
   ['layers', Layers3],
   ['story', BookOpenText],
+  ['glossary', BookMarked],
   ['agent', Bot],
 ] as const satisfies ReadonlyArray<readonly [Panel, typeof Layers3]>
 
-/** The right pane: Layers, Story, and Agent as tabs, each its full height, as Photoshop groups its
- * panels. The agent's tab stays mounted, so a switch leaves its transcript where it was. */
+/** The right pane: Layers, Story, Glossary, and Agent as tabs, each its full height, as Photoshop
+ * groups its panels. The agent's tab stays mounted, so a switch leaves its transcript where it was. */
 export function RightSidebar() {
   const { t } = useTranslation()
   const panel = useKoharuStore((state) => state.panel)
@@ -32,7 +34,7 @@ export function RightSidebar() {
   const keyboard = useKeyboard()
   // The shown tab in the accent colour, hovered or not, its underline too.
   const tab =
-    'h-7 flex-none gap-1 px-1.5 text-[10px] font-semibold after:bg-primary data-active:text-primary data-active:hover:text-primary [&_svg]:size-3'
+    'h-7 flex-none gap-1 px-1 text-[10px] font-semibold after:bg-primary data-active:text-primary data-active:hover:text-primary [&_svg]:size-3'
   return (
     <aside className='flex h-full min-h-0 flex-col bg-[var(--surface-panel)]'>
       <Tabs
@@ -42,7 +44,7 @@ export function RightSidebar() {
       >
         <TabsList
           variant='line'
-          className='h-10 w-full shrink-0 justify-start rounded-none border-b border-border/80 px-1'
+          className='h-10 w-full shrink-0 justify-start gap-0.5 overflow-x-auto overflow-y-hidden rounded-none border-b border-border/80 px-1'
         >
           {tabs.map(([value, Icon]) => (
             <Tooltip key={value} disabled={value !== next}>
@@ -61,6 +63,9 @@ export function RightSidebar() {
         </TabsContent>
         <TabsContent value='story' className='flex min-h-0 flex-col'>
           <StoryPanel />
+        </TabsContent>
+        <TabsContent value='glossary' className='flex min-h-0 flex-col'>
+          <GlossaryPanel />
         </TabsContent>
         <TabsContent value='agent' keepMounted className='flex min-h-0 flex-col'>
           <AgentPanel />
