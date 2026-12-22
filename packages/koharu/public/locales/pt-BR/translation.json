@@ -43,12 +43,14 @@
     "working": "Trabalhando…"
   },
   "canvas": {
+    "compareView": "Comparar com o original",
     "empty": "Selecione uma página para começar.",
     "moveBar": "Mover a barra",
     "notice": {
       "clone_needs_source": "Clique com {{alt}} em uma área limpa para copiá-la.",
       "eraser_needs_raster": "Selecione uma camada raster para apagar."
     },
+    "sourceArtwork": "Arte original",
     "unpinBar": "Desafixar a barra"
   },
   "colorPicker": {
@@ -173,6 +175,7 @@
     "steps": {
       "add_layer": "Nova camada",
       "add_text": "Adicionar texto",
+      "apply_style_to_page": "Aplicar estilo à página",
       "clone_stamp": "Carimbo",
       "delete_layers": "Excluir camadas",
       "delete_pages": "Excluir páginas",
@@ -183,15 +186,19 @@
       "erase": "Apagar",
       "import": "Importar páginas",
       "inpaint": "Preenchimento",
+      "keep_original": "Manter original",
       "move": "Mover",
       "move_layer": "Mover camadas",
       "move_page": "Mover página",
       "paint": "Pintar",
       "perspective": "Perspectiva",
       "recognize": "OCR",
+      "relayout_page": "Reorganizar página",
       "replace_text": "Substituir texto",
       "resize": "Redimensionar",
       "rotate": "Girar",
+      "rotate_text": "Girar texto",
+      "set_frame": "Editar quadro",
       "set_locked": "Bloquear ou desbloquear",
       "set_source_text": "Editar texto original",
       "set_style": "Alterar estilo do texto",
@@ -696,15 +703,43 @@
     },
     "title": "Configurações",
     "typesetting": {
+      "align": "Alinhamento",
+      "aligns": {
+        "auto": "Auto",
+        "center": "Centro",
+        "end": "Fim",
+        "start": "Início"
+      },
+      "balloonInset": "Margem do balão (em)",
+      "clear": "Limpar",
+      "clearField": "Limpar {{field}}",
       "description": "Os estilos com que cada projeto novo começa, por sistema de escrita. Depois, o projeto mantém os seus: Arquivo → Usar estilos padrão aplica estes de novo.",
+      "direction": "Direção",
+      "directions": {
+        "auto": "Auto",
+        "horizontal": "Horizontal",
+        "vertical": "Vertical"
+      },
+      "layout": "Layout padrão",
+      "layoutDescription": "Padrões aplicados ao posicionar traduções e reorganizar páginas.",
+      "lineHeight": "Altura da linha",
       "loadError": "Não foi possível carregar as fontes. As fontes já definidas continuam valendo.",
       "restore": "Restaurar padrões",
       "restoreDescription": "Os estilos de todos os sistemas de escrita voltam aos do Koharu. As fontes definidas aqui são perdidas; os projetos mantêm os seus.",
       "restoreTitle": "Restaurar os estilos padrão?",
       "script": "Sistema de escrita",
+      "strokeColor": "Cor do contorno",
+      "strokePolicies": {
+        "always": "Sempre",
+        "auto": "Auto",
+        "never": "Nunca"
+      },
+      "strokePolicy": "Contorno do texto",
+      "strokeWidth": "Largura do contorno (px)",
       "styles": "Estilos",
       "stylesDescription": "Uma tradução segue o estilo da fonte do original. Um estilo deixado em Padrão usa a fonte de Antique no mesmo sistema de escrita.",
-      "title": "Renderizador"
+      "title": "Renderizador",
+      "tracking": "Tracking (1/1000 em)"
     }
   },
   "start": {
@@ -817,6 +852,35 @@
     "text": "Texto",
     "tolerance": "Tolerância",
     "toleranceValue": "Tolerância: {{tolerance}}"
+  },
+  "typeMore": {
+    "actions": "Ações",
+    "anchor": "Âncora vertical",
+    "anchors": {
+      "center": "Centro",
+      "end": "Fim",
+      "start": "Início"
+    },
+    "angle": "Ângulo (°)",
+    "applyToPage": "Aplicar à página",
+    "balloonInset": "Margem do balão (em)",
+    "fit": "Ajuste",
+    "fits": {
+      "best": "Ideal",
+      "none": "Fixo",
+      "shrink": "Reduzir"
+    },
+    "frame": "Quadro",
+    "keepOriginal": "Manter original",
+    "relayoutPage": "Reorganizar página",
+    "rotation": "Rotação",
+    "scopes": {
+      "all": "Tudo",
+      "direction": "Direção",
+      "font": "Fonte",
+      "spacing": "Espaçamento"
+    },
+    "trigger": "Mais tipografia"
   },
   "updater": {
     "available": {

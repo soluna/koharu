@@ -49,6 +49,8 @@ export type AgentEvent =
 
 export type Align = 'start' | 'center' | 'end' | 'justify'
 
+export type AlignPolicy = 'auto' | 'start' | 'center' | 'end'
+
 /**
  *  Where the lines sit along a frame's block axis, which follows the writing
  *  direction.
@@ -330,6 +332,8 @@ export type Device = {
 }
 
 export type Direction = 'horizontal' | 'vertical'
+
+export type DirectionPolicy = 'auto' | 'vertical' | 'horizontal'
 
 /**  A model suggestion returned by endpoint model discovery. */
 export type DiscoveredModel = {
@@ -1287,6 +1291,18 @@ export type RendererConfig = {
    *  code. A project keeps its own from then on.
    */
   styles?: Partial<{ [key in Kernel]: { [key in string]: Face } }>
+  direction?: DirectionPolicy
+  align?: AlignPolicy
+  line_height?: number | null
+  /**  Default character tracking in thousandths of an em, matching `CharStyle.tracking`. */
+  tracking?: number | null
+  /**  Default inset inside balloon path frames, in ems. */
+  balloon_inset?: number | null
+  stroke_policy?: StrokePolicy
+  /**  Optional `#RRGGBB` or `#RRGGBBAA` outline color override. */
+  stroke_color?: string | null
+  /**  Optional outline width override, in pixels. */
+  stroke_width?: number | null
 }
 
 export type Result<T, E> = ({ Ok: T } & { Err?: never }) | ({ Err: E } & { Ok?: never })
@@ -1464,6 +1480,8 @@ export type Stroke = {
   color: Rgba
   width: number
 }
+
+export type StrokePolicy = 'auto' | 'always' | 'never'
 
 /**  How structured JSON output is requested from a model or endpoint. */
 export type StructuredOutputMode = 'auto' | 'native' | 'json-object' | 'prompted'
@@ -1704,6 +1722,11 @@ export const commands = {
     runner('get_page_thumbnail', (options) =>
       invoke<ArrayBuffer>('get_page_thumbnail', { page }, options),
     ),
+  /** The file `page` was imported from, as its bytes. The comparison view reads it as a reference beside the translation and never draws it into a rendered or exported frame, so the stored blob comes back verbatim: not decoded, resized, or re-encoded. */
+  getPageSourceImage: (page: PageId) =>
+    runner('get_page_source_image', (options) =>
+      invoke<ArrayBuffer>('get_page_source_image', { page }, options),
+    ),
   /** Runs `stages` on `target`; each run's events go out as `pipeline`. */
   runPipeline: (target: Target, stages: Stage[]) =>
     runner('run_pipeline', (options) => invoke<RunId>('run_pipeline', { target, stages }, options)),
@@ -1717,6 +1740,9 @@ export const commands = {
     runner('get_pipeline_events', (options) =>
       invoke<PipelineEvent[]>('get_pipeline_events', {}, options),
     ),
+  /** Re-runs placement on every writable, visible translated block of `page` using the current renderer preferences as one undoable step. */
+  relayoutPage: (page: PageId) =>
+    runner('relayout_page', (options) => invoke<number>('relayout_page', { page }, options)),
   /** Runs `prompt` on the open project, in its conversation, in place of the run going, and answers the run's id at once; `on_event` hears the run's events and how it ended. The model connects inside the run, so closing the project stops a connection as it stops a run. */
   runAgent: (prompt: string, onEvent: Channel<AgentEvent>) =>
     runner('run_agent', (options) => invoke<number>('run_agent', { prompt, onEvent }, options)),

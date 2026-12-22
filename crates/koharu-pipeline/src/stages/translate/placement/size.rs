@@ -565,15 +565,18 @@ fn rooms(lettering: &Lettering) -> Vec<Frame> {
                 inset,
             },
             _,
-        ) => MARGINS
-            .into_iter()
-            .map(|margin| Frame::Path {
-                path: path.clone(),
-                fit: *fit,
-                anchor: *anchor,
-                inset: inset.min(margin),
-            })
-            .collect(),
+        ) => {
+            let start = *inset;
+            std::iter::once(start)
+                .chain(MARGINS.into_iter().filter(|&margin| margin < start))
+                .map(|margin| Frame::Path {
+                    path: path.clone(),
+                    fit: *fit,
+                    anchor: *anchor,
+                    inset: margin,
+                })
+                .collect()
+        }
         (Frame::Box { bounds, .. }, Some(widest)) => {
             let own = Rect::from(*bounds);
             let mix = |from: f64, to: f64, share: f64| from + (to - from) * share;

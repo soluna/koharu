@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 use anyhow::{Result, anyhow};
 use icu_locale_core::{LanguageIdentifier, subtags::language};
+use koharu_renderer::{AlignPolicy, DirectionPolicy, RendererConfig, StrokePolicy};
 use koharu_scene::{
     Align, Anchor, Block, Bounds, Color, Content, Direction, Fit, Frame, Kernel, Layer, LayerId,
     PageId, Path, PathFit, Project, Projection, Rgba, Role, Text,
@@ -52,6 +53,17 @@ pub(super) fn place(
     translated: &[(LayerId, String)],
     target: &LanguageIdentifier,
 ) -> Result<Vec<(LayerId, Value)>> {
+    let config = koharu_config::get::<RendererConfig>().unwrap_or_default();
+    place_with_config(project, page, translated, target, &config)
+}
+
+pub(super) fn place_with_config(
+    project: &Project,
+    page: PageId,
+    translated: &[(LayerId, String)],
+    target: &LanguageIdentifier,
+    config: &RendererConfig,
+) -> Result<Vec<(LayerId, Value)>> {
     let blocks = project.blocks(page)?;
     let words: HashMap<LayerId, &str> = translated
         .iter()
@@ -90,7 +102,7 @@ pub(super) fn place(
     let mut letterings = requested
         .into_par_iter()
         .zip(rooms)
-        .map(|((id, block, text), room)| lettering(project, id, block, text, source, room))
+        .map(|((id, block, text), room)| lettering(project, id, block, text, source, room, config))
         .collect::<Result<Vec<_>>>()?;
     let size = size::page(&letterings, source)?;
     // The split's reach is a share of the page's size, which the balloons'
@@ -118,6 +130,7 @@ pub(super) fn place(
                     lettering.text,
                     source,
                     room,
+                    config,
                 ),
                 None => Ok(lettering),
             })
@@ -181,11 +194,11 @@ pub(super) fn place(
     )?;
     size::together(&mut letterings, &mut sizes)?;
     for (lettering, size) in letterings.iter_mut().zip(sizes) {
-        lettering.letter(size);
+        lettering.letter(size, config);
     }
     Ok(letterings
         .iter()
-        .map(|lettering| (lettering.id, patch(&lettering.text)))
+        .map(|lettering| (lettering.id, patch(&lettering.text, config)))
         .collect())
 }
 
@@ -233,30 +246,48 @@ fn lettering<'p>(
     text: Text,
     line: Option<f64>,
     placement: room::Placement<'p>,
+    config: &RendererConfig,
 ) -> Result<Lettering<'p>> {
     let source = &block.source;
     let (balloon, room) = placement
         .room
         .map_or((None, None), |(holder, room)| (Some(holder), room));
     let (frame, transform) = match room {
-        Some(room) => turned(room, source.transform)?,
-        None => (filled(&source.frame), source.transform),
+        Some(room) => turned(room, source.transform, config)?,
+        None => (filled(&source.frame, config), source.transform),
     };
     let cjk = [language!("ja"), language!("zh")].contains(&text.language.language);
-    let vertical = source.direction == Direction::Vertical && cjk;
-    let mut text = Text {
-        frame,
-        transform,
-        direction: match vertical {
+    let direction = match config.direction {
+        DirectionPolicy::Vertical => Direction::Vertical,
+        DirectionPolicy::Horizontal => Direction::Horizontal,
+        DirectionPolicy::Auto => match source.direction == Direction::Vertical && cjk {
             true => Direction::Vertical,
             false => Direction::Horizontal,
         },
+    };
+    let vertical = direction == Direction::Vertical;
+    let mut text = Text {
+        frame,
+        transform,
+        direction,
         ..text
     };
-    text.style.align.get_or_insert(match cjk {
-        true => Align::Start,
-        false => Align::Center,
-    });
+    text.style.align = match config.align {
+        AlignPolicy::Start => Some(Align::Start),
+        AlignPolicy::Center => Some(Align::Center),
+        AlignPolicy::End => Some(Align::End),
+        AlignPolicy::Auto => text.style.align.or(Some(match cjk {
+            true => Align::Start,
+            false => Align::Center,
+        })),
+    };
+    if let Some(line_height) = config.line_height.filter(|value| value.is_finite()) {
+        text.style.line_height = Some(line_height.clamp(0.8, 2.5));
+    }
+    if let Some(tracking) = config.tracking.filter(|value| value.is_finite()) {
+        text.style.chars.tracking =
+            Some(tracking.clamp(-200.0, 500.0)).filter(|value| value.abs() > 1e-6);
+    }
     let widest = match balloon.is_some() || vertical {
         true => None,
         false => free::widest(placement.page, placement.holder, id, source, line),
@@ -271,6 +302,23 @@ fn lettering<'p>(
     })
 }
 
+fn parse_hex_color(value: Option<&str>) -> Option<Rgba> {
+    let hex = value?.trim().strip_prefix('#')?;
+    if !hex.is_ascii() {
+        return None;
+    }
+    let byte = |range: std::ops::Range<usize>| {
+        u8::from_str_radix(&hex[range], 16)
+            .ok()
+            .map(|value| f32::from(value) / 255.0)
+    };
+    match hex.len() {
+        6 => Some(Rgba([byte(0..2)?, byte(2..4)?, byte(4..6)?, 1.0])),
+        8 => Some(Rgba([byte(0..2)?, byte(2..4)?, byte(4..6)?, byte(6..8)?])),
+        _ => None,
+    }
+}
+
 impl Lettering<'_> {
     /// Sets it at `size`, in its source's ink as its fill unless its style
     /// sets one, and an outline in proportion, at most `OUTLINE` of its size:
@@ -280,7 +328,7 @@ impl Lettering<'_> {
     /// be seen, so a balloon's text has one too: telling plain paper from tone
     /// takes the page's pixels, which placement doesn't read. A grey fill is
     /// black or white instead, and a grey outline white or black.
-    fn letter(&mut self, size: Option<f64>) {
+    fn letter(&mut self, size: Option<f64>, config: &RendererConfig) {
         let source = &self.block.source.style.chars;
         let chars = &mut self.text.style.chars;
         // A fill of no hue is black or white, the nearer: read off a scan,
@@ -290,30 +338,49 @@ impl Lettering<'_> {
             true => BLACK,
             false => fill,
         });
-        let outlined = [&*chars, source].into_iter().find_map(|chars| {
-            let (stroke, width) = chars.stroke.zip(chars.stroke_width)?;
-            let scale = size.zip(chars.size).map_or(1.0, |(to, from)| to / from);
-            Some((stroke, width * scale))
-        });
+        let color_override = parse_hex_color(config.stroke_color.as_deref());
+        let width_override = config
+            .stroke_width
+            .filter(|width| width.is_finite() && *width > 0.0);
         let share = match self.block.role {
             Role::Sfx => 1.0 / 16.0,
             Role::Text => 1.0 / 8.0,
         };
-        let outlined = outlined.or_else(|| {
-            let size = size.filter(|_| chars.stroke.is_none())?;
-            Some((unlike(chars.fill), size * share))
-        });
-        if let Some((stroke, width)) = outlined {
-            let most = size.or(chars.size).map_or(width, |size| OUTLINE * size);
-            // An outline of no hue is white or black, unlike its fill: read
-            // off a scan, a white or black one comes out grey, which looks
-            // dirty around the letters.
-            chars.stroke = Some(match grey(stroke) {
-                true => unlike(chars.fill),
-                false => stroke,
-            });
-            chars.stroke_width = Some(width.min(most));
-        }
+        let outlined = match config.stroke_policy {
+            StrokePolicy::Never => None,
+            StrokePolicy::Always => {
+                let color = color_override.unwrap_or_else(|| unlike(chars.fill));
+                let width = width_override
+                    .or_else(|| size.map(|size| size * share))
+                    .unwrap_or(1.5);
+                Some((color, width))
+            }
+            StrokePolicy::Auto => {
+                let existing = [&*chars, source].into_iter().find_map(|chars| {
+                    let (stroke, width) = chars.stroke.zip(chars.stroke_width)?;
+                    let scale = size.zip(chars.size).map_or(1.0, |(to, from)| to / from);
+                    Some((stroke, width * scale))
+                });
+                let base = existing.or_else(|| {
+                    let size = size.filter(|_| chars.stroke.is_none())?;
+                    Some((unlike(chars.fill), size * share))
+                });
+                base.map(|(stroke, width)| {
+                    let most = size.or(chars.size).map_or(width, |size| OUTLINE * size);
+                    // An outline of no hue is white or black, unlike its fill: read
+                    // off a scan, a white or black one comes out grey, which looks
+                    // dirty around the letters.
+                    let color = color_override.unwrap_or_else(|| match grey(stroke) {
+                        true => unlike(chars.fill),
+                        false => stroke,
+                    });
+                    let width = width_override.unwrap_or_else(|| width.min(most));
+                    (color, width)
+                })
+            }
+        };
+        chars.stroke = outlined.map(|(color, _)| color);
+        chars.stroke_width = outlined.map(|(_, width)| width);
         chars.size = size.or(chars.size);
     }
 }
@@ -349,7 +416,7 @@ fn unlike(fill: Option<Rgba>) -> Rgba {
 
 /// What places `text`, as a merge patch of a block: its frame's other variant
 /// cleared.
-fn patch(text: &Text) -> Value {
+fn patch(text: &Text, config: &RendererConfig) -> Value {
     let mut frame = json!(text.frame);
     if let Some(variants) = frame.as_object_mut() {
         for variant in ["box", "path"] {
@@ -357,21 +424,33 @@ fn patch(text: &Text) -> Value {
         }
     }
     let chars = &text.style.chars;
+    let mut char_patch = json!({
+        "size": chars.size,
+        "weight": chars.weight,
+        "fill": chars.fill,
+        "stroke": chars.stroke,
+        "stroke_width": chars.stroke_width,
+    });
+    if config.tracking.is_some()
+        && let Some(obj) = char_patch.as_object_mut()
+    {
+        obj.insert("tracking".to_owned(), json!(chars.tracking));
+    }
+    let mut style = json!({
+        "chars": char_patch,
+        "align": text.style.align,
+        "kernel": text.style.kernel,
+    });
+    if config.line_height.is_some()
+        && let Some(obj) = style.as_object_mut()
+    {
+        obj.insert("line_height".to_owned(), json!(text.style.line_height));
+    }
     json!({"translation": {
         "frame": frame,
         "transform": text.transform,
         "direction": text.direction,
-        "style": {
-            "chars": {
-                "size": chars.size,
-                "weight": chars.weight,
-                "fill": chars.fill,
-                "stroke": chars.stroke,
-                "stroke_width": chars.stroke_width,
-            },
-            "align": text.style.align,
-            "kernel": text.style.kernel,
-        },
+        "style": style,
     }})
 }
 
@@ -380,7 +459,11 @@ fn patch(text: &Text) -> Value {
 /// centre, the room turned back by it into the text's own coordinates,
 /// which the turn takes onto the page again. A balloon is flat, so a source
 /// in perspective gives only its tilt there.
-fn turned(room: BezPath, source: Projection) -> Result<(Frame, Projection)> {
+fn turned(
+    room: BezPath,
+    source: Projection,
+    config: &RendererConfig,
+) -> Result<(Frame, Projection)> {
     let center = room.bounding_box().center();
     let along = source
         .inverse()
@@ -389,17 +472,21 @@ fn turned(room: BezPath, source: Projection) -> Result<(Frame, Projection)> {
         .unwrap_or(Vec2::new(1.0, 0.0));
     let turn = Affine::rotate_about(along.y.atan2(along.x), center);
     let path = Path::try_from((turn.inverse() * room).to_svg()).map_err(|error| anyhow!(error))?;
+    let inset = config
+        .balloon_inset
+        .filter(|value| value.is_finite())
+        .map_or(Frame::DEFAULT_INSET, |value| value.clamp(0.0, 3.0));
     let frame = Frame::Path {
         path,
         fit: PathFit::Best,
         anchor: Anchor::Center,
-        inset: Frame::DEFAULT_INSET,
+        inset,
     };
     Ok((frame, turn.into()))
 }
 
 /// `frame` filled at every render, centred.
-fn filled(frame: &Frame) -> Frame {
+fn filled(frame: &Frame, config: &RendererConfig) -> Frame {
     match frame {
         Frame::Point => Frame::Point,
         Frame::Box { bounds, .. } => boxed(Rect::from(*bounds)),
@@ -407,7 +494,10 @@ fn filled(frame: &Frame) -> Frame {
             path: path.clone(),
             fit: PathFit::Best,
             anchor: Anchor::Center,
-            inset: *inset,
+            inset: config
+                .balloon_inset
+                .filter(|value| value.is_finite())
+                .map_or(*inset, |value| value.clamp(0.0, 3.0)),
         },
     }
 }
@@ -499,13 +589,22 @@ mod tests {
         words: &[(LayerId, &str)],
         target: &LanguageIdentifier,
     ) -> Result<Vec<Text>> {
+        lettered_with_config(session, words, target, &RendererConfig::default())
+    }
+
+    fn lettered_with_config(
+        session: &mut Session,
+        words: &[(LayerId, &str)],
+        target: &LanguageIdentifier,
+        config: &RendererConfig,
+    ) -> Result<Vec<Text>> {
         let project = session.project();
         let page = project.pages().next().context("a page")?.id;
         let translated: Vec<_> = words
             .iter()
             .map(|(id, words)| (*id, (*words).to_owned()))
             .collect();
-        let patches = place(&project, page, &translated, target)?;
+        let patches = place_with_config(&project, page, &translated, target, config)?;
         // In `target`, as the stage writes them, which lays them out in it.
         let language = json!({"translation": {"language": target}});
         let ops = translated
@@ -1106,6 +1205,85 @@ mod tests {
         assert!(long.hyphens.is_empty() && long.scale >= 0.999, "{long:?}");
         assert_eq!(texts[2].style.chars.size, Some(16.0));
         assert!(size::drawn(&session.project(), ids[2], &texts[2])? >= 15.9);
+        Ok(())
+    }
+
+    #[test]
+    fn placement_honors_renderer_config_overrides() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut session, ids) = page(
+            &dir,
+            &[
+                ("b", None, json!({"kind": "balloon", "outline": BALLOON})),
+                ("dialogue", Some("b"), block(40.0, "text")),
+                ("narration", None, block(220.0, "text")),
+                ("sfx", None, block(320.0, "sfx")),
+            ],
+        )?;
+        let (dialogue, narration, sfx) = (ids[1], ids[2], ids[3]);
+        let config = RendererConfig {
+            direction: DirectionPolicy::Vertical,
+            align: AlignPolicy::End,
+            line_height: Some(1.4),
+            tracking: Some(80.0),
+            balloon_inset: Some(0.6),
+            stroke_policy: StrokePolicy::Always,
+            stroke_color: Some("#FF0000".to_owned()),
+            stroke_width: Some(3.0),
+            ..RendererConfig::default()
+        };
+        let texts = lettered_with_config(
+            &mut session,
+            &[(dialogue, "HI"), (narration, "YO"), (sfx, "BAM")],
+            &langid!("en"),
+            &config,
+        )?;
+        for text in &texts {
+            assert_eq!(text.direction, Direction::Vertical);
+            assert_eq!(text.style.align, Some(Align::End));
+            assert_eq!(text.style.line_height, Some(1.4));
+            assert_eq!(text.style.chars.tracking, Some(80.0));
+            assert_eq!(text.style.chars.stroke, Some(Rgba([1.0, 0.0, 0.0, 1.0])));
+            assert_eq!(text.style.chars.stroke_width, Some(3.0));
+            assert_eq!(text.style.kernel, Some(Kernel::Antique));
+        }
+        let Frame::Path { inset, .. } = texts[0].frame else {
+            bail!("expected path frame for balloon dialogue");
+        };
+        assert!((inset - 0.6).abs() < 1e-6, "{inset}");
+
+        let never = RendererConfig {
+            stroke_policy: StrokePolicy::Never,
+            ..RendererConfig::default()
+        };
+        let stripped = lettered_with_config(
+            &mut session,
+            &[(dialogue, "HI"), (narration, "YO"), (sfx, "BAM")],
+            &langid!("en"),
+            &never,
+        )?;
+        for text in &stripped {
+            assert_eq!(text.style.chars.stroke, None);
+            assert_eq!(text.style.chars.stroke_width, None);
+        }
+
+        let auto_override = RendererConfig {
+            stroke_policy: StrokePolicy::Auto,
+            stroke_color: Some("#00FF0080".to_owned()),
+            stroke_width: Some(2.5),
+            ..RendererConfig::default()
+        };
+        let auto_texts = lettered_with_config(
+            &mut session,
+            &[(narration, "YO")],
+            &langid!("en"),
+            &auto_override,
+        )?;
+        assert_eq!(
+            auto_texts[0].style.chars.stroke,
+            Some(Rgba([0.0, 1.0, 0.0, 128.0 / 255.0]))
+        );
+        assert_eq!(auto_texts[0].style.chars.stroke_width, Some(2.5));
         Ok(())
     }
 }

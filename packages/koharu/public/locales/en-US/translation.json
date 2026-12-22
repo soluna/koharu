@@ -43,12 +43,14 @@
     "working": "Working..."
   },
   "canvas": {
+    "compareView": "Compare with source",
     "empty": "Select a page to begin.",
     "moveBar": "Move bar",
     "notice": {
       "clone_needs_source": "{{alt}}-click a clean spot to copy from.",
       "eraser_needs_raster": "Select a raster layer to erase."
     },
+    "sourceArtwork": "Original artwork",
     "unpinBar": "Unpin bar"
   },
   "colorPicker": {
@@ -173,6 +175,7 @@
     "steps": {
       "add_layer": "New layer",
       "add_text": "Add text",
+      "apply_style_to_page": "Apply style to page",
       "clone_stamp": "Clone Stamp",
       "delete_layers": "Delete layers",
       "delete_pages": "Delete pages",
@@ -183,15 +186,19 @@
       "erase": "Erase",
       "import": "Import pages",
       "inpaint": "Inpainting",
+      "keep_original": "Keep original",
       "move": "Move",
       "move_layer": "Move layers",
       "move_page": "Move page",
       "paint": "Paint",
       "perspective": "Perspective",
       "recognize": "OCR",
+      "relayout_page": "Re-layout page",
       "replace_text": "Replace text",
       "resize": "Resize",
       "rotate": "Rotate",
+      "rotate_text": "Rotate text",
+      "set_frame": "Edit frame",
       "set_locked": "Lock or unlock",
       "set_source_text": "Edit source text",
       "set_style": "Change type",
@@ -696,15 +703,43 @@
     },
     "title": "Settings",
     "typesetting": {
+      "align": "Alignment",
+      "aligns": {
+        "auto": "Auto",
+        "center": "Center",
+        "end": "End",
+        "start": "Start"
+      },
+      "balloonInset": "Balloon inset (em)",
+      "clear": "Clear",
+      "clearField": "Clear {{field}}",
       "description": "The styles each new project starts with, by script. A project keeps its own after that: File → Use Default Styles gives it these again.",
+      "direction": "Direction",
+      "directions": {
+        "auto": "Auto",
+        "horizontal": "Horizontal",
+        "vertical": "Vertical"
+      },
+      "layout": "Default layout",
+      "layoutDescription": "Defaults applied when placing translated text and re-laying out pages.",
+      "lineHeight": "Line height",
       "loadError": "Fonts could not be loaded. The fonts already set still apply.",
       "restore": "Restore defaults",
       "restoreDescription": "Every script's styles go back to Koharu's own. The fonts you set here are lost; projects keep their own styles.",
       "restoreTitle": "Restore the default styles?",
       "script": "Script",
+      "strokeColor": "Outline color",
+      "strokePolicies": {
+        "always": "Always",
+        "auto": "Auto",
+        "never": "Never"
+      },
+      "strokePolicy": "Text outline",
+      "strokeWidth": "Outline width (px)",
       "styles": "Styles",
       "stylesDescription": "A translation takes the style of its source's typeface. A style left at Default takes Antique's font in the same script.",
-      "title": "Renderer"
+      "title": "Renderer",
+      "tracking": "Tracking (1/1000 em)"
     }
   },
   "start": {
@@ -817,6 +852,35 @@
     "text": "Text",
     "tolerance": "Tolerance",
     "toleranceValue": "Tolerance: {{tolerance}}"
+  },
+  "typeMore": {
+    "actions": "Actions",
+    "anchor": "Vertical anchor",
+    "anchors": {
+      "center": "Center",
+      "end": "End",
+      "start": "Start"
+    },
+    "angle": "Angle (°)",
+    "applyToPage": "Apply to page",
+    "balloonInset": "Balloon inset (em)",
+    "fit": "Fit",
+    "fits": {
+      "best": "Best fit",
+      "none": "Fixed",
+      "shrink": "Shrink"
+    },
+    "frame": "Frame",
+    "keepOriginal": "Keep original",
+    "relayoutPage": "Re-layout page",
+    "rotation": "Rotation",
+    "scopes": {
+      "all": "All",
+      "direction": "Direction",
+      "font": "Font",
+      "spacing": "Spacing"
+    },
+    "trigger": "More typography"
   },
   "updater": {
     "available": {

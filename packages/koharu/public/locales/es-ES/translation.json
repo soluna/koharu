@@ -43,12 +43,14 @@
     "working": "Trabajando…"
   },
   "canvas": {
+    "compareView": "Comparar con el original",
     "empty": "Selecciona una página para empezar.",
     "moveBar": "Mover la barra",
     "notice": {
       "clone_needs_source": "Haz clic con {{alt}} en una zona limpia para copiarla.",
       "eraser_needs_raster": "Selecciona una capa ráster para borrar."
     },
+    "sourceArtwork": "Imagen original",
     "unpinBar": "Desfijar la barra"
   },
   "colorPicker": {
@@ -173,6 +175,7 @@
     "steps": {
       "add_layer": "Nueva capa",
       "add_text": "Añadir texto",
+      "apply_style_to_page": "Aplicar estilo a la página",
       "clone_stamp": "Tampón de clonar",
       "delete_layers": "Eliminar capas",
       "delete_pages": "Eliminar páginas",
@@ -183,15 +186,19 @@
       "erase": "Borrar",
       "import": "Importar páginas",
       "inpaint": "Relleno",
+      "keep_original": "Conservar original",
       "move": "Mover",
       "move_layer": "Mover capas",
       "move_page": "Mover página",
       "paint": "Pintar",
       "perspective": "Perspectiva",
       "recognize": "OCR",
+      "relayout_page": "Redistribuir página",
       "replace_text": "Reemplazar texto",
       "resize": "Cambiar tamaño",
       "rotate": "Rotar",
+      "rotate_text": "Rotar texto",
+      "set_frame": "Editar marco",
       "set_locked": "Bloquear o desbloquear",
       "set_source_text": "Editar texto original",
       "set_style": "Cambiar estilo de texto",
@@ -696,15 +703,43 @@
     },
     "title": "Ajustes",
     "typesetting": {
+      "align": "Alineación",
+      "aligns": {
+        "auto": "Auto",
+        "center": "Centro",
+        "end": "Final",
+        "start": "Inicio"
+      },
+      "balloonInset": "Margen del globo (em)",
+      "clear": "Borrar",
+      "clearField": "Borrar {{field}}",
       "description": "Los estilos con los que empieza cada proyecto nuevo, por sistema de escritura. Después, el proyecto conserva los suyos: Archivo → Usar estilos predeterminados le vuelve a dar estos.",
+      "direction": "Dirección",
+      "directions": {
+        "auto": "Auto",
+        "horizontal": "Horizontal",
+        "vertical": "Vertical"
+      },
+      "layout": "Diseño predeterminado",
+      "layoutDescription": "Valores predeterminados al colocar traducciones y redistribuir páginas.",
+      "lineHeight": "Interlineado",
       "loadError": "No se pudieron cargar las fuentes. Las fuentes ya definidas se siguen usando.",
       "restore": "Restaurar predeterminados",
       "restoreDescription": "Los estilos de todos los sistemas de escritura vuelven a los de Koharu. Se pierden las fuentes que hayas fijado aquí; los proyectos conservan los suyos.",
       "restoreTitle": "¿Restaurar los estilos predeterminados?",
       "script": "Sistema de escritura",
+      "strokeColor": "Color del contorno",
+      "strokePolicies": {
+        "always": "Siempre",
+        "auto": "Auto",
+        "never": "Nunca"
+      },
+      "strokePolicy": "Contorno de texto",
+      "strokeWidth": "Grosor del contorno (px)",
       "styles": "Estilos",
       "stylesDescription": "Una traducción toma el estilo del tipo de letra de su original. Un estilo en Predeterminada toma la fuente de Antique en el mismo sistema de escritura.",
-      "title": "Renderizador"
+      "title": "Renderizador",
+      "tracking": "Tracking (1/1000 em)"
     }
   },
   "start": {
@@ -817,6 +852,35 @@
     "text": "Texto",
     "tolerance": "Tolerancia",
     "toleranceValue": "Tolerancia: {{tolerance}}"
+  },
+  "typeMore": {
+    "actions": "Acciones",
+    "anchor": "Anclaje vertical",
+    "anchors": {
+      "center": "Centro",
+      "end": "Final",
+      "start": "Inicio"
+    },
+    "angle": "Ángulo (°)",
+    "applyToPage": "Aplicar a la página",
+    "balloonInset": "Margen del globo (em)",
+    "fit": "Ajuste",
+    "fits": {
+      "best": "Óptimo",
+      "none": "Fijo",
+      "shrink": "Reducir"
+    },
+    "frame": "Marco",
+    "keepOriginal": "Conservar original",
+    "relayoutPage": "Redistribuir página",
+    "rotation": "Rotación",
+    "scopes": {
+      "all": "Todo",
+      "direction": "Dirección",
+      "font": "Fuente",
+      "spacing": "Espaciado"
+    },
+    "trigger": "Más tipografía"
   },
   "updater": {
     "available": {

@@ -1,5 +1,6 @@
 'use client'
 
+import type { TFunction } from 'i18next'
 import {
   Bot,
   Check,
@@ -345,11 +346,7 @@ function SelectorOption<Value extends string>({
 }
 
 /** The models to pick from, with the one the preferences hold first when the list lacks it. */
-function availableModels(
-  selected: string | null,
-  models: Model[],
-  t: ReturnType<typeof useTranslation>['t'],
-): Model[] {
+function availableModels(selected: string | null, models: Model[], t: TFunction): Model[] {
   if (!selected || models.some((model) => model.reference === selected)) return models
   const vendor = vendorOf(selected)
   const source =
@@ -359,7 +356,7 @@ function availableModels(
       reference: selected,
       name: selected,
       vendor,
-      group: vendor === 'profile' ? t('settings.providers.customPreset') : vendorName(vendor, t),
+      group: vendorName(vendor === 'profile' ? 'custom' : vendor, t),
       source,
       endpoint_id: null,
       profile_id: null,

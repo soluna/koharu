@@ -43,12 +43,14 @@
     "working": "جارٍ العمل..."
   },
   "canvas": {
+    "compareView": "قارن مع الأصل",
     "empty": "اختر صفحة للبدء.",
     "moveBar": "نقل الشريط",
     "notice": {
       "clone_needs_source": "انقر مع {{alt}} على موضع نظيف للنسخ منه.",
       "eraser_needs_raster": "حدد طبقة نقطية للمسح."
     },
+    "sourceArtwork": "الصورة الأصلية",
     "unpinBar": "إلغاء تثبيت الشريط"
   },
   "colorPicker": {
@@ -173,6 +175,7 @@
     "steps": {
       "add_layer": "طبقة جديدة",
       "add_text": "إضافة نص",
+      "apply_style_to_page": "تطبيق النمط على الصفحة",
       "clone_stamp": "ختم النسخ",
       "delete_layers": "حذف الطبقات",
       "delete_pages": "حذف الصفحات",
@@ -183,15 +186,19 @@
       "erase": "مسح",
       "import": "استيراد الصفحات",
       "inpaint": "الترميم",
+      "keep_original": "إبقاء الأصل",
       "move": "نقل",
       "move_layer": "نقل الطبقات",
       "move_page": "نقل الصفحة",
       "paint": "رسم",
       "perspective": "منظور",
       "recognize": "OCR",
+      "relayout_page": "إعادة تخطيط الصفحة",
       "replace_text": "استبدال النص",
       "resize": "تغيير الحجم",
       "rotate": "تدوير",
+      "rotate_text": "تدوير النص",
+      "set_frame": "تعديل الإطار",
       "set_locked": "قفل أو إلغاء القفل",
       "set_source_text": "تحرير النص الأصلي",
       "set_style": "تغيير نمط النص",
@@ -696,15 +703,43 @@
     },
     "title": "الإعدادات",
     "typesetting": {
+      "align": "المحاذاة",
+      "aligns": {
+        "auto": "تلقائي",
+        "center": "المنتصف",
+        "end": "النهاية",
+        "start": "البداية"
+      },
+      "balloonInset": "هامش الفقاعة (em)",
+      "clear": "مسح",
+      "clearField": "مسح {{field}}",
       "description": "الأنماط التي يبدأ بها كل مشروع جديد، بحسب نظام الكتابة. بعد ذلك يحتفظ المشروع بأنماطه: ملف ← استخدام الأنماط الافتراضية يطبّق هذه مجددًا.",
+      "direction": "الاتجاه",
+      "directions": {
+        "auto": "تلقائي",
+        "horizontal": "أفقي",
+        "vertical": "عمودي"
+      },
+      "layout": "التخطيط الافتراضي",
+      "layoutDescription": "الإعدادات الافتراضية المطبقة عند وضع الترجمة وإعادة تخطيط الصفحات.",
+      "lineHeight": "ارتفاع السطر",
       "loadError": "تعذّر تحميل الخطوط. ما زالت الخطوط المضبوطة مستخدمة.",
       "restore": "استعادة الافتراضيات",
       "restoreDescription": "تعود أنماط كل أنظمة الكتابة إلى أنماط Koharu، وتضيع الخطوط التي ضبطتها هنا؛ وتحتفظ المشاريع بأنماطها.",
       "restoreTitle": "استعادة الأنماط الافتراضية؟",
       "script": "نظام الكتابة",
+      "strokeColor": "لون الحد",
+      "strokePolicies": {
+        "always": "دائماً",
+        "auto": "تلقائي",
+        "never": "أبداً"
+      },
+      "strokePolicy": "حد النص",
+      "strokeWidth": "عرض الحد (px)",
       "styles": "الأنماط",
       "stylesDescription": "تأخذ الترجمة نمط خط النص الأصلي. النمط المتروك على الافتراضي يأخذ خط الأنتيك في نظام الكتابة نفسه.",
-      "title": "محرك العرض"
+      "title": "محرك العرض",
+      "tracking": "تتبع الأحرف (1/1000 em)"
     }
   },
   "start": {
@@ -817,6 +852,35 @@
     "text": "نص",
     "tolerance": "التفاوت",
     "toleranceValue": "التفاوت: {{tolerance}}"
+  },
+  "typeMore": {
+    "actions": "إجراءات",
+    "anchor": "الارتكاز العمودي",
+    "anchors": {
+      "center": "المنتصف",
+      "end": "النهاية",
+      "start": "البداية"
+    },
+    "angle": "الزاوية (°)",
+    "applyToPage": "تطبيق على الصفحة",
+    "balloonInset": "هامش الفقاعة (em)",
+    "fit": "الملاءمة",
+    "fits": {
+      "best": "الأفضل",
+      "none": "ثابت",
+      "shrink": "تصغير"
+    },
+    "frame": "الإطار",
+    "keepOriginal": "إبقاء الأصل",
+    "relayoutPage": "إعادة تخطيط الصفحة",
+    "rotation": "التدوير",
+    "scopes": {
+      "all": "الكل",
+      "direction": "الاتجاه",
+      "font": "الخط",
+      "spacing": "التباعد"
+    },
+    "trigger": "المزيد من التنسيق"
   },
   "updater": {
     "available": {

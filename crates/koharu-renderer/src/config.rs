@@ -5,6 +5,34 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use strum::VariantArray as _;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum DirectionPolicy {
+    #[default]
+    Auto,
+    Vertical,
+    Horizontal,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum AlignPolicy {
+    #[default]
+    Auto,
+    Start,
+    Center,
+    End,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum StrokePolicy {
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, Type)]
 #[serde(default)]
 pub struct RendererConfig {
@@ -13,6 +41,18 @@ pub struct RendererConfig {
     /// code. A project keeps its own from then on.
     #[specta(type = BTreeMap<Kernel, BTreeMap<String, Face>>)]
     pub styles: BTreeMap<Kernel, BTreeMap<Script, Face>>,
+    pub direction: DirectionPolicy,
+    pub align: AlignPolicy,
+    pub line_height: Option<f64>,
+    /// Default character tracking in thousandths of an em, matching `CharStyle.tracking`.
+    pub tracking: Option<f64>,
+    /// Default inset inside balloon path frames, in ems.
+    pub balloon_inset: Option<f64>,
+    pub stroke_policy: StrokePolicy,
+    /// Optional `#RRGGBB` or `#RRGGBBAA` outline color override.
+    pub stroke_color: Option<String>,
+    /// Optional outline width override, in pixels.
+    pub stroke_width: Option<f64>,
 }
 
 /// Each kernel's default face by script: for Latin, the bundled font
@@ -121,10 +161,59 @@ fn faces() -> BTreeMap<Kernel, BTreeMap<Script, Face>> {
 
 impl Default for RendererConfig {
     fn default() -> Self {
-        Self { styles: faces() }
+        Self {
+            styles: faces(),
+            direction: DirectionPolicy::Auto,
+            align: AlignPolicy::Auto,
+            line_height: None,
+            tracking: None,
+            balloon_inset: None,
+            stroke_policy: StrokePolicy::Auto,
+            stroke_color: None,
+            stroke_width: None,
+        }
     }
 }
 
 impl koharu_config::Section for RendererConfig {
     const NAME: &'static str = "renderer";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renderer_config_defaults_from_legacy_toml() {
+        let parsed: RendererConfig = toml::from_str("").expect("empty toml parses");
+        assert_eq!(parsed, RendererConfig::default());
+
+        let parsed: RendererConfig =
+            toml::from_str("direction = \"vertical\"\n").expect("partial toml parses");
+        assert_eq!(
+            parsed,
+            RendererConfig {
+                direction: DirectionPolicy::Vertical,
+                ..RendererConfig::default()
+            }
+        );
+    }
+
+    #[test]
+    fn renderer_config_round_trips_all_fields() {
+        let config = RendererConfig {
+            direction: DirectionPolicy::Horizontal,
+            align: AlignPolicy::End,
+            line_height: Some(1.35),
+            tracking: Some(60.0),
+            balloon_inset: Some(0.8),
+            stroke_policy: StrokePolicy::Always,
+            stroke_color: Some("#FFFFFF".to_owned()),
+            stroke_width: Some(3.0),
+            ..RendererConfig::default()
+        };
+        let encoded = toml::to_string(&config).expect("serialize toml");
+        let decoded: RendererConfig = toml::from_str(&encoded).expect("deserialize toml");
+        assert_eq!(decoded, config);
+    }
 }

@@ -43,12 +43,14 @@
     "working": "Çalışıyor…"
   },
   "canvas": {
+    "compareView": "Orijinalle karşılaştır",
     "empty": "Başlamak için bir sayfa seçin.",
     "moveBar": "Çubuğu taşı",
     "notice": {
       "clone_needs_source": "Kopyalanacak temiz bir yere {{alt}} ile tıklayın.",
       "eraser_needs_raster": "Silmek için bir raster katman seçin."
     },
+    "sourceArtwork": "Orijinal görsel",
     "unpinBar": "Çubuğun sabitlemesini kaldır"
   },
   "colorPicker": {
@@ -173,6 +175,7 @@
     "steps": {
       "add_layer": "Yeni katman",
       "add_text": "Metin ekle",
+      "apply_style_to_page": "Stili sayfaya uygula",
       "clone_stamp": "Klon Damgası",
       "delete_layers": "Katmanları sil",
       "delete_pages": "Sayfaları sil",
@@ -183,15 +186,19 @@
       "erase": "Sil",
       "import": "Sayfaları içe aktar",
       "inpaint": "Doldurma",
+      "keep_original": "Orijinali koru",
       "move": "Taşı",
       "move_layer": "Katmanları taşı",
       "move_page": "Sayfayı taşı",
       "paint": "Boya",
       "perspective": "Perspektif",
       "recognize": "OCR",
+      "relayout_page": "Sayfayı yeniden düzenle",
       "replace_text": "Metni değiştir",
       "resize": "Yeniden boyutlandır",
       "rotate": "Döndür",
+      "rotate_text": "Metni döndür",
+      "set_frame": "Çerçeveyi düzenle",
       "set_locked": "Kilitle veya kilidi aç",
       "set_source_text": "Kaynak metni düzenle",
       "set_style": "Metin stilini değiştir",
@@ -696,15 +703,43 @@
     },
     "title": "Ayarlar",
     "typesetting": {
+      "align": "Hizalama",
+      "aligns": {
+        "auto": "Otomatik",
+        "center": "Orta",
+        "end": "Son",
+        "start": "Başlangıç"
+      },
+      "balloonInset": "Balon iç boşluğu (em)",
+      "clear": "Temizle",
+      "clearField": "{{field}} temizle",
       "description": "Her yeni projenin başladığı stiller, yazı sistemine göre. Sonrasında proje kendi stillerini tutar: Dosya → Varsayılan Stilleri Kullan bunları yeniden uygular.",
+      "direction": "Yön",
+      "directions": {
+        "auto": "Otomatik",
+        "horizontal": "Yatay",
+        "vertical": "Dikey"
+      },
+      "layout": "Varsayılan yerleşim",
+      "layoutDescription": "Çeviri yerleştirme ve sayfa yeniden düzenlemede uygulanan varsayılanlar.",
+      "lineHeight": "Satır yüksekliği",
       "loadError": "Yazı tipleri yüklenemedi. Önceden ayarlanan yazı tipleri yine kullanılır.",
       "restore": "Varsayılanları geri yükle",
       "restoreDescription": "Tüm yazı sistemlerinin stilleri Koharu'nunkilere döner. Burada ayarladığınız yazı tipleri kaybolur; projeler kendi stillerini korur.",
       "restoreTitle": "Varsayılan stiller geri yüklensin mi?",
       "script": "Yazı sistemi",
+      "strokeColor": "Dış çizgi rengi",
+      "strokePolicies": {
+        "always": "Her zaman",
+        "auto": "Otomatik",
+        "never": "Asla"
+      },
+      "strokePolicy": "Metin dış çizgisi",
+      "strokeWidth": "Dış çizgi kalınlığı (px)",
       "styles": "Stiller",
       "stylesDescription": "Bir çeviri, kaynağının yazı tipinin stilini alır. Varsayılan bırakılan bir stil, aynı yazı sistemindeki Antika'nın yazı tipini alır.",
-      "title": "Oluşturucu"
+      "title": "Oluşturucu",
+      "tracking": "Harf aralığı (1/1000 em)"
     }
   },
   "start": {
@@ -817,6 +852,35 @@
     "text": "Metin",
     "tolerance": "Tolerans",
     "toleranceValue": "Tolerans: {{tolerance}}"
+  },
+  "typeMore": {
+    "actions": "Eylemler",
+    "anchor": "Dikey hiza",
+    "anchors": {
+      "center": "Orta",
+      "end": "Son",
+      "start": "Başlangıç"
+    },
+    "angle": "Açı (°)",
+    "applyToPage": "Sayfaya uygula",
+    "balloonInset": "Balon iç boşluğu (em)",
+    "fit": "Sığdırma",
+    "fits": {
+      "best": "En iyi",
+      "none": "Sabit",
+      "shrink": "Küçült"
+    },
+    "frame": "Çerçeve",
+    "keepOriginal": "Orijinali koru",
+    "relayoutPage": "Sayfayı yeniden düzenle",
+    "rotation": "Döndürme",
+    "scopes": {
+      "all": "Tümü",
+      "direction": "Yön",
+      "font": "Yazı tipi",
+      "spacing": "Aralık"
+    },
+    "trigger": "Daha fazla tipografi"
   },
   "updater": {
     "available": {

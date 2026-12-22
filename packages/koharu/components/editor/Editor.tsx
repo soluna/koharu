@@ -9,6 +9,7 @@ import { CanvasWorkspace } from '@/components/editor/CanvasWorkspace'
 import { PageRail } from '@/components/editor/PageRail'
 import { Reader } from '@/components/editor/Reader'
 import { RightSidebar } from '@/components/editor/RightSidebar'
+import { SourcePreview } from '@/components/editor/SourcePreview'
 import { useFind } from '@/lib/find'
 import { useImportPages } from '@/lib/queries'
 import { useKoharuStore } from '@/lib/store'
@@ -19,12 +20,14 @@ import {
   useDefaultLayout,
   usePanelRef,
 } from '@koharu/ui/components/resizable'
+import { cn } from '@koharu/ui/lib/utils'
 
 /** The editor: the page list and the right pane keep their widths in pixels, as Photoshop's and
  * Clip Studio Paint's panels do, so a larger window's width goes to the canvas; the widths a user
  * drags to are remembered. Reading shows the reader alone, without either. */
 export function Editor() {
   const reading = useKoharuStore((state) => state.reading)
+  const compareView = useKoharuStore((state) => state.compareView)
   const { importPages } = useImportPages()
   // The interface renders off-screen, so the page never sees a drag from the system: the window
   // takes the files and folders dropped on it and tells their paths.
@@ -78,7 +81,26 @@ export function Editor() {
               minSize='420px'
               className='workspace-corner-mask relative z-10 min-h-0 rounded-tl-2xl bg-transparent shadow-[var(--shadow-content)]'
             >
-              <CanvasWorkspace />
+              <div className='relative flex h-full min-h-0 w-full'>
+                <div
+                  className={cn(
+                    'h-full min-h-0 shrink-0 overflow-hidden',
+                    compareView ? 'w-1/2' : 'w-0',
+                  )}
+                  aria-hidden={!compareView}
+                >
+                  {compareView && <SourcePreview />}
+                </div>
+                <div
+                  data-compare-pane='canvas'
+                  className={cn(
+                    'h-full min-h-0 min-w-0 flex-1',
+                    compareView && 'border-l border-border/40',
+                  )}
+                >
+                  <CanvasWorkspace />
+                </div>
+              </div>
             </ResizablePanel>
             <ResizableHandle className='w-0 bg-transparent' />
             <ResizablePanel

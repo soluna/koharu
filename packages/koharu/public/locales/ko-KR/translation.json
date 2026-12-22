@@ -43,12 +43,14 @@
     "working": "작업 중…"
   },
   "canvas": {
+    "compareView": "원본과 비교",
     "empty": "시작할 페이지를 선택하세요.",
     "moveBar": "막대 이동",
     "notice": {
       "clone_needs_source": "{{alt}}+클릭으로 복제할 깨끗한 곳을 지정하세요.",
       "eraser_needs_raster": "지우려면 래스터 레이어를 선택하세요."
     },
+    "sourceArtwork": "원본 이미지",
     "unpinBar": "막대 고정 해제"
   },
   "colorPicker": {
@@ -173,6 +175,7 @@
     "steps": {
       "add_layer": "새 레이어",
       "add_text": "텍스트 추가",
+      "apply_style_to_page": "페이지에 스타일 적용",
       "clone_stamp": "복제 도장",
       "delete_layers": "레이어 삭제",
       "delete_pages": "페이지 삭제",
@@ -183,15 +186,19 @@
       "erase": "지우기",
       "import": "페이지 가져오기",
       "inpaint": "인페인팅",
+      "keep_original": "원본 유지",
       "move": "이동",
       "move_layer": "레이어 이동",
       "move_page": "페이지 이동",
       "paint": "칠하기",
       "perspective": "원근",
       "recognize": "OCR",
+      "relayout_page": "페이지 다시 배치",
       "replace_text": "텍스트 바꾸기",
       "resize": "크기 조정",
       "rotate": "회전",
+      "rotate_text": "텍스트 회전",
+      "set_frame": "프레임 편집",
       "set_locked": "잠금/잠금 해제",
       "set_source_text": "원문 편집",
       "set_style": "글꼴 서식 변경",
@@ -696,15 +703,43 @@
     },
     "title": "설정",
     "typesetting": {
+      "align": "정렬",
+      "aligns": {
+        "auto": "자동",
+        "center": "가운데",
+        "end": "끝",
+        "start": "시작"
+      },
+      "balloonInset": "말풍선 여백 (em)",
+      "clear": "지우기",
+      "clearField": "{{field}} 지우기",
       "description": "새 프로젝트가 처음에 쓰는 서체를 문자 체계별로 설정합니다. 그 뒤로는 프로젝트가 자체 서체를 가지며, 파일 → 기본 서체 사용으로 이 서체를 다시 적용할 수 있습니다.",
+      "direction": "방향",
+      "directions": {
+        "auto": "자동",
+        "horizontal": "가로쓰기",
+        "vertical": "세로쓰기"
+      },
+      "layout": "기본 레이아웃",
+      "layoutDescription": "번역 배치 및 페이지 재정렬 시 적용되는 기본값입니다.",
+      "lineHeight": "줄 간격",
       "loadError": "글꼴을 불러오지 못했습니다. 이미 설정한 글꼴은 그대로 쓰입니다.",
       "restore": "기본값 복원",
       "restoreDescription": "모든 문자 체계의 서체가 Koharu 기본값으로 돌아가고 여기서 설정한 글꼴은 사라집니다. 프로젝트는 자체 서체를 유지합니다.",
       "restoreTitle": "기본 서체로 복원할까요?",
       "script": "문자 체계",
+      "strokeColor": "외곽선 색상",
+      "strokePolicies": {
+        "always": "항상",
+        "auto": "자동",
+        "never": "없음"
+      },
+      "strokePolicy": "텍스트 외곽선",
+      "strokeWidth": "외곽선 두께 (px)",
       "styles": "서체",
       "stylesDescription": "번역문은 원문의 서체를 따릅니다. 기본값으로 둔 서체는 같은 문자 체계의 안티크체 글꼴을 씁니다.",
-      "title": "렌더러"
+      "title": "렌더러",
+      "tracking": "자간 (1/1000 em)"
     }
   },
   "start": {
@@ -817,6 +852,35 @@
     "text": "텍스트",
     "tolerance": "허용치",
     "toleranceValue": "허용치: {{tolerance}}"
+  },
+  "typeMore": {
+    "actions": "작업",
+    "anchor": "세로 기준점",
+    "anchors": {
+      "center": "가운데",
+      "end": "끝",
+      "start": "시작"
+    },
+    "angle": "각도 (°)",
+    "applyToPage": "페이지에 적용",
+    "balloonInset": "말풍선 여백 (em)",
+    "fit": "맞춤",
+    "fits": {
+      "best": "자동 맞춤",
+      "none": "고정",
+      "shrink": "축소"
+    },
+    "frame": "프레임",
+    "keepOriginal": "원본 유지",
+    "relayoutPage": "페이지 다시 배치",
+    "rotation": "회전",
+    "scopes": {
+      "all": "전체",
+      "direction": "방향",
+      "font": "글꼴",
+      "spacing": "간격"
+    },
+    "trigger": "추가 조판"
   },
   "updater": {
     "available": {

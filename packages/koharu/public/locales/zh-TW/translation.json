@@ -43,12 +43,14 @@
     "working": "正在工作…"
   },
   "canvas": {
+    "compareView": "與原文對比",
     "empty": "請選擇頁面以開始。",
     "moveBar": "移動工具列",
     "notice": {
       "clone_needs_source": "請按住 {{alt}} 點按一處乾淨的地方，作為仿製來源。",
       "eraser_needs_raster": "請先選擇點陣圖層再擦除。"
     },
+    "sourceArtwork": "原始圖像",
     "unpinBar": "取消固定工具列"
   },
   "colorPicker": {
@@ -173,6 +175,7 @@
     "steps": {
       "add_layer": "新增圖層",
       "add_text": "新增文字",
+      "apply_style_to_page": "將樣式套用至本頁",
       "clone_stamp": "仿製印章",
       "delete_layers": "刪除圖層",
       "delete_pages": "刪除頁面",
@@ -183,15 +186,19 @@
       "erase": "擦除",
       "import": "匯入頁面",
       "inpaint": "修補",
+      "keep_original": "保留原文",
       "move": "移動",
       "move_layer": "移動圖層",
       "move_page": "移動頁面",
       "paint": "繪製",
       "perspective": "透視",
       "recognize": "OCR",
+      "relayout_page": "重排本頁",
       "replace_text": "取代文字",
       "resize": "調整大小",
       "rotate": "旋轉",
+      "rotate_text": "旋轉文字",
+      "set_frame": "編輯文字框",
       "set_locked": "鎖定或解鎖",
       "set_source_text": "編輯原文",
       "set_style": "變更文字樣式",
@@ -696,15 +703,43 @@
     },
     "title": "設定",
     "typesetting": {
+      "align": "對齊方式",
+      "aligns": {
+        "auto": "自動",
+        "center": "置中",
+        "end": "靠後",
+        "start": "靠前"
+      },
+      "balloonInset": "對話框邊距 (em)",
+      "clear": "清除",
+      "clearField": "清除{{field}}",
       "description": "各書寫系統中新專案開始時使用的書體。之後專案保留自己的書體，「檔案 → 使用預設書體」可再次套用這些。",
+      "direction": "書寫方向",
+      "directions": {
+        "auto": "自動",
+        "horizontal": "橫排",
+        "vertical": "直排"
+      },
+      "layout": "預設排版",
+      "layoutDescription": "放置譯文與重排頁面時套用的預設排版參數。",
+      "lineHeight": "行距倍數",
       "loadError": "無法載入字型。已設定的字型仍會使用。",
       "restore": "還原預設",
       "restoreDescription": "所有書寫系統的書體都會還原為 Koharu 的預設值，這裡設定的字型將遺失；專案保留自己的書體。",
       "restoreTitle": "要還原預設書體嗎？",
       "script": "書寫系統",
+      "strokeColor": "外框顏色",
+      "strokePolicies": {
+        "always": "總是",
+        "auto": "自動",
+        "never": "關閉"
+      },
+      "strokePolicy": "文字外框",
+      "strokeWidth": "外框寬度 (px)",
       "styles": "書體",
       "stylesDescription": "譯文沿用原文的書體。保持預設的書體使用同一書寫系統中日漫黑體的字型。",
-      "title": "渲染器"
+      "title": "渲染器",
+      "tracking": "字距 (1/1000 em)"
     }
   },
   "start": {
@@ -817,6 +852,35 @@
     "text": "文字",
     "tolerance": "容許度",
     "toleranceValue": "容許度：{{tolerance}}"
+  },
+  "typeMore": {
+    "actions": "操作",
+    "anchor": "垂直錨點",
+    "anchors": {
+      "center": "置中",
+      "end": "末尾",
+      "start": "開頭"
+    },
+    "angle": "旋轉角度 (°)",
+    "applyToPage": "套用至本頁",
+    "balloonInset": "對話框邊距 (em)",
+    "fit": "縮放模式",
+    "fits": {
+      "best": "自動填滿",
+      "none": "固定字級",
+      "shrink": "僅縮小"
+    },
+    "frame": "文字框",
+    "keepOriginal": "保留原文",
+    "relayoutPage": "重排本頁",
+    "rotation": "旋轉",
+    "scopes": {
+      "all": "全部",
+      "direction": "方向",
+      "font": "字型",
+      "spacing": "間距"
+    },
+    "trigger": "更多排版"
   },
   "updater": {
     "available": {

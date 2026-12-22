@@ -24,7 +24,7 @@ use icu_locale::LocaleExpander;
 use icu_locale_core::{LanguageIdentifier, Locale, langid, subtags::language};
 use indoc::formatdoc;
 use koharu_llm::rig::{completion::Reasoning, driver::DynModel};
-use koharu_scene::{Block, LayerId, Op, PageId, Project};
+use koharu_scene::{Block, Content, Layer, LayerId, Op, PageId, Project};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::{Value, json};
 use tokio::sync::OwnedMutexGuard;
@@ -321,6 +321,74 @@ fn written(project: &Project, translated: Vec<Translated>, config: &TranslatorCo
     ops
 }
 
+/// Re-runs placement on every writable, visible translated block of `page`
+/// using the current renderer config, without modifying text content or
+/// calling any model.
+pub fn relayout_page(
+    project: &Project,
+    page: PageId,
+    default_target: &LanguageIdentifier,
+) -> Result<Vec<Op>> {
+    let config = koharu_config::get::<koharu_renderer::RendererConfig>().unwrap_or_default();
+    relayout_page_with_config(project, page, default_target, &config)
+}
+
+fn relayout_page_with_config(
+    project: &Project,
+    page: PageId,
+    default_target: &LanguageIdentifier,
+    config: &koharu_renderer::RendererConfig,
+) -> Result<Vec<Op>> {
+    fn collect<'p>(
+        project: &'p Project,
+        layers: &'p [Layer],
+        groups: &mut Vec<(LanguageIdentifier, Vec<(LayerId, String)>)>,
+        default_target: &LanguageIdentifier,
+    ) {
+        for layer in layers.iter().filter(|layer| layer.visible) {
+            if let Content::Block(block) = &layer.content
+                && project.locked_at(layer.id).is_none()
+                && let Some(translation) = &block.translation
+            {
+                let text = translation.content.text();
+                if !text.trim().is_empty() {
+                    let language = if translation.language == LanguageIdentifier::UNKNOWN {
+                        default_target.clone()
+                    } else {
+                        translation.language.clone()
+                    };
+                    if let Some((_, entries)) =
+                        groups.iter_mut().find(|(lang, _)| *lang == language)
+                    {
+                        entries.push((layer.id, text));
+                    } else {
+                        groups.push((language, vec![(layer.id, text)]));
+                    }
+                }
+            }
+            collect(project, &layer.children, groups, default_target);
+        }
+    }
+
+    let mut groups = Vec::new();
+    collect(
+        project,
+        &project.page(page)?.layers,
+        &mut groups,
+        default_target,
+    );
+    let mut ops = Vec::new();
+    for (target, texts) in groups {
+        for (id, patch) in placement::place_with_config(project, page, &texts, &target, config)? {
+            ops.push(Op::UpdateLayer {
+                layer: id.into(),
+                patch,
+            });
+        }
+    }
+    Ok(ops)
+}
+
 /// The target as it's named: Chinese by its script, which its region implies,
 /// and another language without a region its language implies, as ja-JP is
 /// Japanese.
@@ -451,5 +519,57 @@ mod tests {
                 template = template,
             }
         );
+    }
+
+    #[test]
+    fn relayout_page_updates_only_writable_visible_translated_blocks() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut session =
+            Session::create(dir.path().join("test.khr"), koharu_scene::Meta::default())?;
+        let block = |text: &str, x: f64, visible: bool, locked: bool, translated: bool| {
+            let mut value = json!({
+                "kind": "block",
+                "visible": visible,
+                "locked": locked,
+                "source": {
+                    "content": "猫",
+                    "language": "ja",
+                    "frame": {"box": {"bounds": {"x": x, "y": 20.0, "width": 60.0, "height": 80.0}}},
+                },
+            });
+            if translated {
+                value["translation"] = json!({
+                    "content": text,
+                    "language": "en",
+                    "frame": {"box": {"bounds": {"x": x, "y": 20.0, "width": 60.0, "height": 80.0}}},
+                });
+            }
+            value
+        };
+        session.apply(Edit {
+            label: "test".to_owned(),
+            ops: serde_json::from_value(json!([
+                {"op": "add_page", "id": "$p", "index": 0, "size": {"width": 400, "height": 400}},
+                {"op": "add_layer", "id": "$ok", "page": "$p", "index": 0, "layer": block("Cat", 20.0, true, false, true)},
+                {"op": "add_layer", "id": "$locked", "page": "$p", "index": 1, "layer": block("Dog", 100.0, true, true, true)},
+                {"op": "add_layer", "id": "$hidden", "page": "$p", "index": 2, "layer": block("Fox", 180.0, false, false, true)},
+                {"op": "add_layer", "id": "$empty", "page": "$p", "index": 3, "layer": block("   ", 260.0, true, false, true)},
+                {"op": "add_layer", "id": "$none", "page": "$p", "index": 4, "layer": block("", 320.0, true, false, false)},
+            ]))?,
+        })?;
+        let project = session.project();
+        let page = project.pages().next().context("a page")?.id;
+        let ops = relayout_page_with_config(
+            &project,
+            page,
+            &langid!("en"),
+            &koharu_renderer::RendererConfig::default(),
+        )?;
+        assert_eq!(ops.len(), 1);
+        let Op::UpdateLayer { patch, .. } = &ops[0] else {
+            anyhow::bail!("expected UpdateLayer");
+        };
+        assert!(patch.pointer("/translation/content").is_none());
+        Ok(())
     }
 }

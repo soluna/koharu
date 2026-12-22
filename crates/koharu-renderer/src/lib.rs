@@ -10,7 +10,7 @@ mod renderer;
 mod script;
 mod text;
 
-pub use config::RendererConfig;
+pub use config::{AlignPolicy, DirectionPolicy, RendererConfig, StrokePolicy};
 pub use frame::{Drawn, Frame, Raster};
 pub use gpu::{Drawing, Gpu};
 pub use pixels::image_reader;

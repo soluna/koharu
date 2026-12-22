@@ -43,12 +43,14 @@
     "working": "Travail en cours…"
   },
   "canvas": {
+    "compareView": "Comparer à l'original",
     "empty": "Sélectionnez une page pour commencer.",
     "moveBar": "Déplacer la barre",
     "notice": {
       "clone_needs_source": "Cliquez avec {{alt}} sur une zone propre à copier.",
       "eraser_needs_raster": "Sélectionnez un calque matriciel pour effacer."
     },
+    "sourceArtwork": "Image originale",
     "unpinBar": "Détacher la barre"
   },
   "colorPicker": {
@@ -173,6 +175,7 @@
     "steps": {
       "add_layer": "Nouveau calque",
       "add_text": "Ajouter du texte",
+      "apply_style_to_page": "Appliquer le style à la page",
       "clone_stamp": "Tampon de duplication",
       "delete_layers": "Supprimer des calques",
       "delete_pages": "Supprimer des pages",
@@ -183,15 +186,19 @@
       "erase": "Effacer",
       "import": "Importer des pages",
       "inpaint": "Inpainting",
+      "keep_original": "Conserver l'original",
       "move": "Déplacer",
       "move_layer": "Déplacer des calques",
       "move_page": "Déplacer la page",
       "paint": "Peindre",
       "perspective": "Perspective",
       "recognize": "OCR",
+      "relayout_page": "Repositionner la page",
       "replace_text": "Remplacer le texte",
       "resize": "Redimensionner",
       "rotate": "Faire pivoter",
+      "rotate_text": "Pivoter le texte",
+      "set_frame": "Modifier le cadre",
       "set_locked": "Verrouiller ou déverrouiller",
       "set_source_text": "Modifier le texte source",
       "set_style": "Modifier le style du texte",
@@ -696,15 +703,43 @@
     },
     "title": "Paramètres",
     "typesetting": {
+      "align": "Alignement",
+      "aligns": {
+        "auto": "Auto",
+        "center": "Centré",
+        "end": "Fin",
+        "start": "Début"
+      },
+      "balloonInset": "Marge de bulle (em)",
+      "clear": "Effacer",
+      "clearField": "Effacer {{field}}",
       "description": "Les styles avec lesquels chaque nouveau projet commence, par écriture. Ensuite, le projet garde les siens : Fichier → Utiliser les styles par défaut lui redonne ceux-ci.",
+      "direction": "Direction",
+      "directions": {
+        "auto": "Auto",
+        "horizontal": "Horizontal",
+        "vertical": "Vertical"
+      },
+      "layout": "Mise en page par défaut",
+      "layoutDescription": "Valeurs appliquées lors du placement des traductions et du repositionnement des pages.",
+      "lineHeight": "Interligne",
       "loadError": "Impossible de charger les polices. Les polices déjà définies restent utilisées.",
       "restore": "Rétablir les valeurs par défaut",
       "restoreDescription": "Les styles de toutes les écritures reviennent à ceux de Koharu. Les polices définies ici sont perdues ; les projets gardent leurs propres styles.",
       "restoreTitle": "Rétablir les styles par défaut ?",
       "script": "Écriture",
+      "strokeColor": "Couleur du contour",
+      "strokePolicies": {
+        "always": "Toujours",
+        "auto": "Auto",
+        "never": "Jamais"
+      },
+      "strokePolicy": "Contour du texte",
+      "strokeWidth": "Épaisseur du contour (px)",
       "styles": "Styles",
       "stylesDescription": "Une traduction prend le style de la police de son original. Un style laissé Par défaut prend la police d’Antique dans la même écriture.",
-      "title": "Moteur de rendu"
+      "title": "Moteur de rendu",
+      "tracking": "Approche (1/1000 em)"
     }
   },
   "start": {
@@ -817,6 +852,35 @@
     "text": "Texte",
     "tolerance": "Tolérance",
     "toleranceValue": "Tolérance : {{tolerance}}"
+  },
+  "typeMore": {
+    "actions": "Actions",
+    "anchor": "Ancrage vertical",
+    "anchors": {
+      "center": "Centre",
+      "end": "Fin",
+      "start": "Début"
+    },
+    "angle": "Angle (°)",
+    "applyToPage": "Appliquer à la page",
+    "balloonInset": "Marge de bulle (em)",
+    "fit": "Ajustement",
+    "fits": {
+      "best": "Optimal",
+      "none": "Fixe",
+      "shrink": "Réduire"
+    },
+    "frame": "Cadre",
+    "keepOriginal": "Conserver l'original",
+    "relayoutPage": "Repositionner la page",
+    "rotation": "Rotation",
+    "scopes": {
+      "all": "Tout",
+      "direction": "Direction",
+      "font": "Police",
+      "spacing": "Espacement"
+    },
+    "trigger": "Plus de typographie"
   },
   "updater": {
     "available": {

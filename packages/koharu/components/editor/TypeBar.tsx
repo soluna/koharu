@@ -29,6 +29,7 @@ import { PresetField } from '@/components/controls/PresetField'
 import { RubyField } from '@/components/controls/RubyField'
 import { SavedStyles } from '@/components/controls/SavedStyles'
 import { ContextBar } from '@/components/editor/ContextBar'
+import { TypeMorePopover } from '@/components/editor/TypeMorePopover'
 import { toHex, toRgba } from '@/lib/color'
 import {
   expandLayerSelection,
@@ -41,7 +42,14 @@ import {
 import { preview } from '@/lib/preview'
 import { readPage, send, useFonts, usePage, useProject } from '@/lib/queries'
 import { savedPart } from '@/lib/savedStyles'
-import { previewStyle, setFit, setStyle, updateLettering, updateStyle } from '@/lib/scene'
+import {
+  pageBoundsOf,
+  previewStyle,
+  setFit,
+  setStyle,
+  updateLettering,
+  updateStyle,
+} from '@/lib/scene'
 import { useKeyboard, useShortcut } from '@/lib/shortcuts'
 import { useKoharuStore, type CanvasTool } from '@/lib/store'
 import {
@@ -233,15 +241,20 @@ export function TypeBar() {
   const align: Align = style.align ?? 'start'
 
   // The bar sits by the selection as the canvas lays it out, a point text's lines and the text
-  // being typed included.
+  // being typed included. Hidden blocks have no canvas control bounds, so fall back to their
+  // frame bounds so Keep Original can be toggled back off.
   const selectionBounds = useKoharuStore((state) => state.selectionBounds)
+  const fallbackBounds =
+    !selectionBounds && current && isBlockLayer(current) && !current.visible
+      ? (pageBoundsOf(lettering) ??
+        pageBoundsOf(current.source) ?? { x: 16, y: 16, width: 0, height: 0 })
+      : null
+  const anchorBounds = selectionBounds ?? fallbackBounds
   const fitScale = useKoharuStore((state) => state.fitScale)
   // A new text being typed has no layer yet for its paragraph to go to.
   const paragraph = targets.length > 0
   const shown =
-    selectionBounds && (targets.length > 0 || typing) && TOOLS.includes(tool)
-      ? selectionBounds
-      : null
+    anchorBounds && (targets.length > 0 || typing) && TOOLS.includes(tool) ? anchorBounds : null
   // A text's kernel shows `+` while its own values or marks set what its kernel's face does, as
   // Photoshop marks a character style with overrides. A text with no kernel is antique's.
   const kernels = new Set(
@@ -702,6 +715,13 @@ export function TypeBar() {
             {...choosing(trackingStyle)}
           />
         </div>
+        <TypeMorePopover
+          targets={editable}
+          current={current}
+          lettering={lettering}
+          page={page ?? undefined}
+          disabled={!paragraph || locked}
+        />
       </div>
     </ContextBar>
   )

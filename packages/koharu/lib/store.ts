@@ -106,6 +106,8 @@ interface KoharuStore {
   settingsTab: string
   /** Whether the canvas shows the page's scan alone. */
   original: boolean
+  /** Whether the page's scan shows beside the canvas, as a comparison reference. */
+  compareView: boolean
   /** Whether the canvas shows its rulers, as Photoshop's View → Rulers. */
   rulers: boolean
   /** The grid over the page, and whether a drag snaps to it. */
@@ -133,6 +135,8 @@ interface KoharuStore {
   setProcessingStages: (stages: Stage[]) => void
   setSettingsOpen: (open: boolean, tab?: string) => void
   setOriginal: (original: boolean) => void
+  setCompareView: (compareView: boolean) => void
+  toggleCompareView: () => void
   setRulers: (rulers: boolean) => void
   setGrid: (grid: Partial<Grid>) => void
   setCanvasColor: (color: CanvasColor) => void
@@ -178,6 +182,7 @@ export const useKoharuStore = create<KoharuStore>()(
       settingsOpen: false,
       settingsTab: 'appearance',
       original: false,
+      compareView: false,
       rulers: false,
       grid: { shown: false, snap: true, every: 100, subdivisions: 4 },
       canvasColor: 'default',
@@ -196,6 +201,8 @@ export const useKoharuStore = create<KoharuStore>()(
       setSettingsOpen: (settingsOpen, settingsTab = 'appearance') =>
         set({ settingsOpen, settingsTab }),
       setOriginal: (original) => set({ original }),
+      setCompareView: (compareView) => set({ compareView }),
+      toggleCompareView: () => set((state) => ({ compareView: !state.compareView })),
       setRulers: (rulers) => set({ rulers }),
       setGrid: (grid) => set((state) => ({ grid: { ...state.grid, ...grid } })),
       setCanvasColor: (canvasColor) => set({ canvasColor }),

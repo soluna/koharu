@@ -43,12 +43,14 @@
     "working": "Đang thực hiện…"
   },
   "canvas": {
+    "compareView": "So sánh với bản gốc",
     "empty": "Chọn một trang để bắt đầu.",
     "moveBar": "Di chuyển thanh",
     "notice": {
       "clone_needs_source": "Nhấn {{alt}} và bấm vào một chỗ sạch để lấy mẫu.",
       "eraser_needs_raster": "Chọn một lớp điểm ảnh để dùng tẩy."
     },
+    "sourceArtwork": "Ảnh gốc",
     "unpinBar": "Bỏ ghim thanh"
   },
   "colorPicker": {
@@ -173,6 +175,7 @@
     "steps": {
       "add_layer": "Tạo lớp",
       "add_text": "Thêm chữ",
+      "apply_style_to_page": "Áp dụng kiểu cho trang",
       "clone_stamp": "Dấu nhân bản",
       "delete_layers": "Xóa lớp",
       "delete_pages": "Xóa trang",
@@ -183,15 +186,19 @@
       "erase": "Tẩy",
       "import": "Nhập trang",
       "inpaint": "Phục hồi nền",
+      "keep_original": "Giữ bản gốc",
       "move": "Di chuyển",
       "move_layer": "Di chuyển lớp",
       "move_page": "Di chuyển trang",
       "paint": "Vẽ",
       "perspective": "Phối cảnh",
       "recognize": "Nhận dạng chữ (OCR)",
+      "relayout_page": "Sắp xếp lại trang",
       "replace_text": "Thay thế văn bản",
       "resize": "Đổi kích thước",
       "rotate": "Xoay",
+      "rotate_text": "Xoay chữ",
+      "set_frame": "Sửa khung",
       "set_locked": "Khóa hoặc mở khóa",
       "set_source_text": "Sửa văn bản gốc",
       "set_style": "Đổi kiểu chữ",
@@ -696,15 +703,43 @@
     },
     "title": "Cài đặt",
     "typesetting": {
+      "align": "Căn lề",
+      "aligns": {
+        "auto": "Tự động",
+        "center": "Giữa",
+        "end": "Cuối",
+        "start": "Đầu"
+      },
+      "balloonInset": "Lề trong bóng thoại (em)",
+      "clear": "Xóa",
+      "clearField": "Xóa {{field}}",
       "description": "Chọn phông cho các dự án mới. Muốn dùng những phông này trong dự án đang mở, vào Tệp → Dùng kiểu chữ mặc định.",
+      "direction": "Hướng chữ",
+      "directions": {
+        "auto": "Tự động",
+        "horizontal": "Ngang",
+        "vertical": "Dọc"
+      },
+      "layout": "Bố cục mặc định",
+      "layoutDescription": "Các mặc định áp dụng khi đặt bản dịch và sắp xếp lại trang.",
+      "lineHeight": "Chiều cao dòng",
       "loadError": "Chưa tải được danh sách phông chữ. Bạn vẫn dùng được những phông đã chọn.",
       "restore": "Đặt lại phông chữ",
       "restoreDescription": "Các lựa chọn phông ở đây sẽ trở về mặc định của Koharu. Các dự án đã tạo vẫn giữ kiểu chữ riêng.",
       "restoreTitle": "Đặt lại phông chữ cho mọi loại chữ viết?",
       "script": "Chữ viết",
+      "strokeColor": "Màu viền",
+      "strokePolicies": {
+        "always": "Luôn bật",
+        "auto": "Tự động",
+        "never": "Không bao giờ"
+      },
+      "strokePolicy": "Viền chữ",
+      "strokeWidth": "Độ dày viền (px)",
       "styles": "Phông cho từng kiểu chữ",
       "stylesDescription": "Nếu bản gốc dùng chữ viết tay, Koharu sẽ dùng phông ở dòng “Chữ viết tay” cho bản dịch. Kiểu nào chưa chọn phông sẽ dùng phông ở dòng “Kiểu cơ bản (Antique)” của cùng loại chữ viết.",
-      "title": "Phông chữ cho bản dịch"
+      "title": "Phông chữ cho bản dịch",
+      "tracking": "Giãn chữ (1/1000 em)"
     }
   },
   "start": {
@@ -817,6 +852,35 @@
     "text": "Văn bản",
     "tolerance": "Dung sai",
     "toleranceValue": "Dung sai: {{tolerance}}"
+  },
+  "typeMore": {
+    "actions": "Thao tác",
+    "anchor": "Neo dọc",
+    "anchors": {
+      "center": "Giữa",
+      "end": "Cuối",
+      "start": "Đầu"
+    },
+    "angle": "Góc (°)",
+    "applyToPage": "Áp dụng cho trang",
+    "balloonInset": "Lề trong bóng thoại (em)",
+    "fit": "Vừa khung",
+    "fits": {
+      "best": "Tốt nhất",
+      "none": "Cố định",
+      "shrink": "Thu nhỏ"
+    },
+    "frame": "Khung",
+    "keepOriginal": "Giữ bản gốc",
+    "relayoutPage": "Sắp xếp lại trang",
+    "rotation": "Xoay",
+    "scopes": {
+      "all": "Tất cả",
+      "direction": "Hướng",
+      "font": "Phông chữ",
+      "spacing": "Giãn cách"
+    },
+    "trigger": "Thêm kiểu chữ"
   },
   "updater": {
     "available": {
