@@ -36,7 +36,8 @@ export function AgentPanel() {
   const shown = useKoharuStore((state) => state.panel === 'agent')
   const [choosing, setChoosing] = useState(false)
   const busy = turns.some((turn) => turn.role === 'assistant' && turn.state === 'running')
-  const models = (useModels().data ?? []).filter((model) => model.tools)
+  const modelsQuery = useModels()
+  const models = (modelsQuery.data ?? []).filter((model) => model.tools)
   const preferences = usePreferences().data
   const save = useSavePreferences()
   const list = useRef<HTMLDivElement>(null)
@@ -127,7 +128,13 @@ export function AgentPanel() {
             }}
           />
           <div className='flex min-w-0 items-center gap-0.5 pt-1'>
-            <Popover open={choosing} onOpenChange={setChoosing}>
+            <Popover
+              open={choosing}
+              onOpenChange={(next) => {
+                setChoosing(next)
+                if (next) void modelsQuery.refetch()
+              }}
+            >
               <PopoverTrigger
                 type='button'
                 aria-label={t('agent.model')}

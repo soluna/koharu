@@ -331,6 +331,15 @@ export type Device = {
 
 export type Direction = 'horizontal' | 'vertical'
 
+/**  A model suggestion returned by endpoint model discovery. */
+export type DiscoveredModel = {
+  id: string
+  name: string
+  images: boolean | null
+  tools: boolean | null
+  context_window: number | null
+}
+
 /**
  *  One change to the project, committed as one undo step, from whoever made
  *  it: the editor, the pipeline, or an agent.
@@ -355,21 +364,17 @@ export type Emphasis =
   | 'sesame'
   | 'open_sesame'
 
-/**
- *  A vendor's server: where rig, or Koharu for LM Studio, puts it while
- *  `base_url` is unset, as in an empty table.
- */
-export type Endpoint = {
-  base_url?: string | null
-  /**
-   *  The context window, in tokens, an OpenAI-compatible server runs its
-   *  models with: llama.cpp's server runs every model it serves with one
-   *  `--ctx-size`, and Zed's OpenAI-compatible provider is told each model's
-   *  `max_tokens`. A conversation keeps inside it; unset, inside the one the
-   *  server's `/models` gives, and with neither, it grows until the server
-   *  cuts it off.
-   */
-  context_window?: number | null
+/**  Unsaved endpoint draft passed from the UI to model discovery and ping commands. */
+export type EndpointDraft = {
+  id: string
+  preset: string | null
+  protocol: WireProtocol
+  base_url: string
+  headers?: { [key in string]: string }
+  session_key: SessionKeyMapping | null
+  output_mode: StructuredOutputMode
+  context_window: number | null
+  api_key: string | null
 }
 
 /**  A command's failure, as its message with its causes. */
@@ -760,17 +765,60 @@ export type Meta = {
   styles?: Partial<{ [key in Kernel]: { [key in string]: Face } }>
 }
 
-/**  A model the translator or the agent can use, as rig's catalog describes it. */
+/**  A model the translator or the agent can use. */
 export type Model = {
-  /**  A `vendor/model` reference, as the preferences hold one. */
+  /**
+   *  A `prefix/id` reference (`profile/<id>`, `chatgpt/<id>`, `copilot/<id>`,
+   *  `grok/<id>`, `antigravity/<id>`, or `koharu/<id>`).
+   */
   reference: string
   name: string
   vendor: string
+  group: string
+  source: ModelSource
+  /**  Configured endpoint ID for `ModelSource::Configured` models. */
+  endpoint_id: string | null
+  /**  Configured profile ID for `ModelSource::Configured` models. */
+  profile_id: string | null
   /**  Whether it reads images, as the translator's vision needs. */
   images: boolean
   /**  Whether it calls tools, as the agent needs. */
   tools: boolean
 }
+
+/**
+ *  A user-configured API endpoint. Its API key lives encrypted in `secrets.age`
+ *  under [`endpoint_secret_key`].
+ */
+export type ModelEndpoint = {
+  id?: string
+  name?: string
+  enabled?: boolean
+  preset?: string | null
+  protocol?: WireProtocol
+  base_url?: string
+  headers?: { [key in string]: string }
+  session_key?: SessionKeyMapping | null
+  output_mode?: StructuredOutputMode
+  context_window?: number | null
+}
+
+/**  A model profile referencing a [`ModelEndpoint`] and any remote model ID. */
+export type ModelProfile = {
+  id?: string
+  name?: string
+  enabled?: boolean
+  endpoint_id?: string
+  model?: string
+  context_window?: number | null
+  max_output_tokens?: number | null
+  images?: boolean | null
+  tools?: boolean | null
+  output_mode?: StructuredOutputMode | null
+}
+
+/**  Where a selectable model originates. */
+export type ModelSource = 'configured' | 'subscription' | 'local'
 
 /**  What `add_layer` takes, with every default a new layer gets. */
 export type NewLayer = {
@@ -1020,6 +1068,12 @@ export type Path = string
 /**  How a path's text meets the path: as a box's, but a path never grows. */
 export type PathFit = 'shrink' | 'none' | 'best'
 
+/**  Result of a live connectivity check against a model profile draft. */
+export type PingResult = {
+  latency_ms: number
+  reply: string
+}
+
 export type PipelineConfig = {
   detector?: DetectorConfig
   recognizer?: RecognizerConfig
@@ -1079,6 +1133,20 @@ export type Preferences = {
   providers: Providers
 }
 
+/**  Grouping shown in the UI's "Add endpoint" menu. */
+export type PresetCategory = 'international' | 'china-and-relay' | 'local-server' | 'custom'
+
+/**  Unsaved model profile draft passed from the UI to `ping_model`. */
+export type ProfileDraft = {
+  id: string
+  model: string
+  context_window: number | null
+  max_output_tokens: number | null
+  images: boolean | null
+  tools: boolean | null
+  output_mode: StructuredOutputMode | null
+}
+
 export type ProjectAnswer = {
   id: ProjectId
   /**  The format version the file holds. */
@@ -1096,12 +1164,31 @@ export type ProjectId = string
  */
 export type Projection = [number, number, number][]
 
+/**  Template values pre-filled when the user creates an endpoint from a preset. */
+export type ProviderPreset = {
+  id: string
+  name: string
+  category: PresetCategory
+  protocol: WireProtocol
+  base_url: string
+  headers: { [key in string]: string }
+  session_key: SessionKeyMapping | null
+  output_mode: StructuredOutputMode
+  requires_api_key: boolean
+}
+
 /**
- *  `[providers]`: where a vendor's server is when it isn't where rig, or
- *  Koharu for LM Studio, puts it, as Codex's `[model_providers.<id>]` holds a
- *  `base_url`. Keyed by rig's vendor name.
+ *  `[providers]`: user-configured API endpoints, model profiles attached to them,
+ *  and whether built-in local GGUF models appear in pickers.
  */
-export type Providers = { [key in string]: Endpoint }
+export type Providers = {
+  /**  Configured API endpoints (multiple instances, any supported protocol). */
+  endpoints?: ModelEndpoint[]
+  /**  Model profiles attached to endpoints (any manually entered model ID). */
+  profiles?: ModelProfile[]
+  /**  Whether built-in local GGUF models are included in translator/agent pickers. */
+  show_local_models?: boolean
+}
 
 export type Query =
   /**
@@ -1274,6 +1361,15 @@ export type SeriesLink = {
   cover?: string | null
 }
 
+/**  Where a process-stable session identifier is injected on outgoing requests. */
+export type SessionKeyLocation = 'none' | 'header' | 'body'
+
+/**  Session-key injection rule for an endpoint. */
+export type SessionKeyMapping = {
+  location?: SessionKeyLocation
+  name?: string
+}
+
 /**  A vector path with an optional fill and stroke, in page coordinates. */
 export type Shape = {
   path: Path
@@ -1368,6 +1464,9 @@ export type Stroke = {
   color: Rgba
   width: number
 }
+
+/**  How structured JSON output is requested from a model or endpoint. */
+export type StructuredOutputMode = 'auto' | 'native' | 'json-object' | 'prompted'
 
 /**
  *  What a run works on. It runs every stage it's given on everything it
@@ -1536,10 +1635,7 @@ export type Typed = {
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value }
 
-/**
- *  A vendor, by rig's name, and whether its sign-in or key is stored. What
- *  the user gives it, a key, a sign-in, a server, is the interface's to say.
- */
+/**  A subscription vendor and whether its sign-in is active. */
 export type Vendor = {
   name: string
   connected: boolean
@@ -1565,6 +1661,13 @@ export type Wand = {
   /**  Whether the edge is soft. */
   antialias: boolean
 }
+
+/**  Wire protocol spoken by a configured API endpoint. */
+export type WireProtocol =
+  | 'openai-chat'
+  | 'openai-responses'
+  | 'anthropic-messages'
+  | 'google-gemini'
 
 export const commands = {
   listProjects: () =>
@@ -1623,19 +1726,44 @@ export const commands = {
   resetAgent: () => runner('reset_agent', (options) => invoke<null>('reset_agent', {}, options)),
   getPreferences: () =>
     runner('get_preferences', (options) => invoke<Preferences>('get_preferences', {}, options)),
-  /** Saves every section, hands each to its owner, and answers them as the file holds them now. */
+  /** Saves every section, removes secrets for deleted endpoints, hands each section to its owner, and answers them as the file holds them now. */
   savePreferences: (preferences: Preferences) =>
     runner('save_preferences', (options) =>
       invoke<Preferences>('save_preferences', { preferences }, options),
     ),
-  /** Koharu's own models, and each vendor's that has a key or a sign-in. */
+  /** Configured profile models, signed-in subscription models, and optionally local models. */
   listModels: () => runner('list_models', (options) => invoke<Model[]>('list_models', {}, options)),
-  /** Every vendor Koharu lists models from, in its order. */
-  listVendors: () =>
-    runner('list_vendors', (options) => invoke<Vendor[]>('list_vendors', {}, options)),
-  /** Stores `vendor`'s API key, encrypted with the key the OS credential store keeps, or forgets it for `None`. */
-  setApiKey: (vendor: string, key: string | null) =>
-    runner('set_api_key', (options) => invoke<null>('set_api_key', { vendor, key }, options)),
+  /** Built-in local GGUF models, independent of `providers.show_local_models`. */
+  listLocalModels: () =>
+    runner('list_local_models', (options) => invoke<Model[]>('list_local_models', {}, options)),
+  /** Built-in provider presets offered when adding a new endpoint. */
+  listProviderPresets: () =>
+    runner('list_provider_presets', (options) =>
+      invoke<ProviderPreset[]>('list_provider_presets', {}, options),
+    ),
+  /** Subscription accounts Koharu supports (`chatgpt`, `copilot`, `grok`, `antigravity`). */
+  listSubscriptions: () =>
+    runner('list_subscriptions', (options) => invoke<Vendor[]>('list_subscriptions', {}, options)),
+  /** Map of configured `endpoint.id` -> whether an encrypted API key is stored. */
+  listEndpointCredentials: () =>
+    runner('list_endpoint_credentials', (options) =>
+      invoke<{ [key in string]: boolean }>('list_endpoint_credentials', {}, options),
+    ),
+  /** Stores an endpoint's API key encrypted under `endpoint:<id>`, or removes it. */
+  setEndpointApiKey: (endpointId: string, key: string | null) =>
+    runner('set_endpoint_api_key', (options) =>
+      invoke<null>('set_endpoint_api_key', { endpointId, key }, options),
+    ),
+  /** Discovers suggested models from an endpoint draft (advisory only). */
+  discoverEndpointModels: (draft: EndpointDraft) =>
+    runner('discover_endpoint_models', (options) =>
+      invoke<DiscoveredModel[]>('discover_endpoint_models', { draft }, options),
+    ),
+  /** Tests an endpoint/profile draft with a minimal completion request. */
+  pingModel: (endpoint: EndpointDraft, profile: ProfileDraft) =>
+    runner('ping_model', (options) =>
+      invoke<PingResult>('ping_model', { endpoint, profile }, options),
+    ),
   /** Signs in to `vendor`, one that signs in, in place of the sign-in waiting; `on_prompt` hears what the user must do. A stopped sign-in ends without one. */
   signIn: (vendor: string, onPrompt: Channel<SignInPrompt>) =>
     runner('sign_in', (options) => invoke<null>('sign_in', { vendor, onPrompt }, options)),

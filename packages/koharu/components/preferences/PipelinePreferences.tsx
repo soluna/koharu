@@ -12,9 +12,8 @@ import {
   PreferenceRow,
   PreferenceSection,
 } from '@/components/preferences/PreferenceFields'
-import { detectors, inpainters, modelName, REASONING, recognizers, vendorOf } from '@/lib/models'
+import { detectors, inpainters, modelGroup, modelName, REASONING, recognizers } from '@/lib/models'
 import { languageNames } from '@/lib/translation'
-import { vendorName } from '@/lib/vendors'
 import type {
   Detector,
   Inpainter,
@@ -272,7 +271,7 @@ function TranslatorModel({
         <span className='flex min-w-0 flex-1 items-center gap-2 text-left'>
           {value && (
             <Badge variant='outline' className='shrink-0 px-1.5 py-0 text-[9px] font-medium'>
-              {vendorName(vendorOf(value), t)}
+              {modelGroup(models, value, t)}
             </Badge>
           )}
           <span className='min-w-0 wrap-anywhere'>

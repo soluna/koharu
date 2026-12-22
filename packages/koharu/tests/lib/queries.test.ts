@@ -35,7 +35,7 @@ describe('useSavePreferences', () => {
     pipeline: {},
     renderer: { styles: { antique: { Latn: { family: font } } } },
     agent: {},
-    providers: {},
+    providers: { endpoints: [], profiles: [], show_local_models: true },
   })
 
   it('shows what the desktop last answered once a save fails, but not over a newer save', async () => {

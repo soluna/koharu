@@ -44,6 +44,10 @@ export const projectsKey = ['projects'] as const
 export const fontsKey = ['fonts'] as const
 export const preferencesKey = ['preferences'] as const
 export const modelsKey = ['models'] as const
+export const presetsKey = ['provider-presets'] as const
+export const subscriptionsKey = ['subscriptions'] as const
+export const endpointCredentialsKey = ['endpoint-credentials'] as const
+export const localModelsKey = ['local-models'] as const
 export const hardwareKey = ['hardware'] as const
 
 /** The open project as the editor lists it: its name, the page the canvas shows, its pages, and

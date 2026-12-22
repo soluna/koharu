@@ -140,6 +140,7 @@ export function SettingsPage() {
                 <ProviderPreferences
                   value={preferences.providers}
                   onChange={(providers) => edit({ ...preferences, providers })}
+                  onFlush={flush}
                 />
               ) : (
                 <LoadingPreferences />

@@ -20,6 +20,7 @@ import { modelName, vendorOf } from '@/lib/models'
 import { send, useModels, usePreferences, useSavePreferences } from '@/lib/queries'
 import { pipelineStages, useKoharuStore, type PipelineScope } from '@/lib/store'
 import { languageName } from '@/lib/translation'
+import { vendorName } from '@/lib/vendors'
 import {
   commands,
   type Model,
@@ -104,7 +105,7 @@ function RuntimeSelector({
   const setSettingsOpen = useKoharuStore((state) => state.setSettingsOpen)
   const translator = preferences?.pipeline.translator ?? null
   const model = translator?.model || null
-  const choices = availableModels(model, models.data ?? [])
+  const choices = availableModels(model, models.data ?? [], t)
   const modelLabel = model ? modelName(choices, model) : t('inference.noModel')
   const target = translator?.target
   const outputLabel = target ? languageName(target, i18n.language) : t('inference.notSet')
@@ -344,13 +345,24 @@ function SelectorOption<Value extends string>({
 }
 
 /** The models to pick from, with the one the preferences hold first when the list lacks it. */
-function availableModels(selected: string | null, models: Model[]): Model[] {
+function availableModels(
+  selected: string | null,
+  models: Model[],
+  t: ReturnType<typeof useTranslation>['t'],
+): Model[] {
   if (!selected || models.some((model) => model.reference === selected)) return models
+  const vendor = vendorOf(selected)
+  const source =
+    vendor === 'koharu' ? 'local' : vendor === 'profile' ? 'configured' : 'subscription'
   return [
     {
       reference: selected,
       name: selected,
-      vendor: vendorOf(selected),
+      vendor,
+      group: vendor === 'profile' ? t('settings.providers.customPreset') : vendorName(vendor, t),
+      source,
+      endpoint_id: null,
+      profile_id: null,
       images: false,
       tools: false,
     },

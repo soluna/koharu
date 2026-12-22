@@ -3,23 +3,28 @@
 //! its reply, or a growing one when it names none. rig's own `RetryPolicy`
 //! isn't attached: it waits as long as a reply asks, reads no rate-limit
 //! reset, and doesn't cover model lists.
-//! For a vendor the user signs in to, it also puts the sign-in's current
+//! It also injects custom endpoint headers and process-stable session keys,
+//! and for a vendor the user signs in to, puts the sign-in's current
 //! credential on each request, so a long-lived model outlives any one token.
 
 use std::{
-    sync::Arc,
+    collections::BTreeMap,
+    sync::{Arc, OnceLock},
     time::{Duration, SystemTime},
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use backon::{ExponentialBuilder, Retryable};
 use futures::{future::BoxFuture, stream};
-use http::{Method, request::Parts};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, header::USER_AGENT, request::Parts};
 use rig_core::{
     error::{ErrorReport, ProviderError, RateLimits},
     http_client::{self, BoxedStream, Bytes, HttpClientExt, RequestBody},
 };
 use rig_reqwest::ReqwestClient;
+use serde_json::Value;
+
+use super::config::{SessionKeyLocation, SessionKeyMapping};
 
 /// What a vendor the user signs in to puts on each request: the sign-in's
 /// credential, refreshed first when it has expired, and whatever else the
@@ -32,6 +37,9 @@ pub(crate) trait SignIn: Send + Sync {
 pub(crate) struct Http {
     client: ReqwestClient,
     sign_in: Option<Arc<dyn SignIn>>,
+    headers: HeaderMap,
+    session_key: Option<SessionKeyMapping>,
+    no_retry: bool,
 }
 
 /// A reply is asked for ten times, a second apart, then two, and so on to
@@ -115,17 +123,167 @@ fn reset(error: &http_client::Error, now: SystemTime) -> Option<Duration> {
         .max()
 }
 
+/// A process-stable session identifier shared across requests in this run.
+fn session_id_str() -> &'static str {
+    static SESSION: OnceLock<String> = OnceLock::new();
+    SESSION.get_or_init(|| {
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |time| time.as_nanos());
+        format!("koharu-{:x}-{:x}", std::process::id(), nanos)
+    })
+}
+
+fn session_id_header() -> HeaderValue {
+    HeaderValue::from_str(session_id_str()).expect("an ASCII session id")
+}
+
+fn ensure_safe_token(label: &str, value: &str) -> Result<()> {
+    ensure!(!value.is_empty(), "{label} must not be empty");
+    ensure!(
+        !value.bytes().any(|b| matches!(b, b'\r' | b'\n' | 0)),
+        "{label} contains an invalid control character"
+    );
+    Ok(())
+}
+
+/// Parses and validates custom endpoint headers and session-key mapping rules.
+fn validate_headers(raw: &BTreeMap<String, String>) -> Result<HeaderMap> {
+    let mut headers = HeaderMap::new();
+    for (name, value) in raw {
+        ensure_safe_token("header name", name)?;
+        ensure!(
+            !value.bytes().any(|b| matches!(b, b'\r' | b'\n' | 0)),
+            "header value for `{name}` contains an invalid control character"
+        );
+        let parsed_name = HeaderName::from_bytes(name.as_bytes())
+            .with_context(|| format!("invalid header name `{name}`"))?;
+        let parsed_value = HeaderValue::from_str(value)
+            .with_context(|| format!("invalid header value for `{name}`"))?;
+        headers.insert(parsed_name, parsed_value);
+    }
+    Ok(headers)
+}
+
+fn validate_session_key(mapping: Option<&SessionKeyMapping>) -> Result<Option<SessionKeyMapping>> {
+    let Some(mapping) = mapping else {
+        return Ok(None);
+    };
+    let name = mapping.name.trim();
+    match mapping.location {
+        SessionKeyLocation::None => Ok(Some(SessionKeyMapping {
+            location: SessionKeyLocation::None,
+            name: name.to_owned(),
+        })),
+        SessionKeyLocation::Header => {
+            ensure_safe_token("session key header name", name)?;
+            HeaderName::from_bytes(name.as_bytes())
+                .with_context(|| format!("invalid session key header name `{name}`"))?;
+            Ok(Some(SessionKeyMapping {
+                location: SessionKeyLocation::Header,
+                name: name.to_owned(),
+            }))
+        }
+        SessionKeyLocation::Body => {
+            ensure_safe_token("session key body field", name)?;
+            Ok(Some(SessionKeyMapping {
+                location: SessionKeyLocation::Body,
+                name: name.to_owned(),
+            }))
+        }
+    }
+}
+
+/// OpenCode Go asks every request for a stable session id and for a client
+/// that names itself; without the session it refuses to route the request
+/// (HTTP 400 `MissingSessionID`).
+fn opencode(parts: &mut Parts) {
+    if !parts
+        .uri
+        .host()
+        .is_some_and(|host| host == "opencode.ai" || host.ends_with(".opencode.ai"))
+    {
+        return;
+    }
+    parts
+        .headers
+        .entry(HeaderName::from_static("x-opencode-session"))
+        .or_insert_with(session_id_header);
+    parts
+        .headers
+        .entry(USER_AGENT)
+        .or_insert_with(|| HeaderValue::from_static(concat!("Koharu/", env!("CARGO_PKG_VERSION"))));
+}
+
+/// Validates a base URL string for use with an HTTP(S) provider endpoint.
+pub(crate) fn validate_base_url(base_url: &str) -> Result<String> {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    ensure!(!trimmed.is_empty(), "endpoint has no base URL");
+    let parsed =
+        url::Url::parse(trimmed).with_context(|| format!("invalid base URL `{trimmed}`"))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        bail!("base URL must be an http:// or https:// URL");
+    }
+    Ok(trimmed.to_owned())
+}
+
 impl Http {
     /// A client whose requests carry `sign_in`'s credential.
     pub(crate) fn signed_in(sign_in: impl SignIn + 'static) -> Self {
         Self {
             client: ReqwestClient::default(),
             sign_in: Some(Arc::new(sign_in)),
+            headers: HeaderMap::new(),
+            session_key: None,
+            no_retry: false,
         }
     }
 
-    /// `parts` as the sign-in authorizes them.
-    async fn authorized(&self, mut parts: Parts) -> http_client::Result<Parts> {
+    /// A client configured for a user-defined endpoint's headers and session key.
+    pub(crate) fn configured(
+        headers: &BTreeMap<String, String>,
+        session_key: Option<&SessionKeyMapping>,
+        no_retry: bool,
+    ) -> Result<Self> {
+        let headers = validate_headers(headers)?;
+        let session_key = validate_session_key(session_key)?;
+        Ok(Self {
+            client: ReqwestClient::default(),
+            sign_in: None,
+            headers,
+            session_key,
+            no_retry,
+        })
+    }
+
+    /// Applies endpoint headers, session-key injection, `opencode.ai` fallback,
+    /// and any sign-in credential to `parts`.
+    pub(crate) async fn authorized(&self, mut parts: Parts) -> http_client::Result<Parts> {
+        for (name, value) in &self.headers {
+            // Do not overwrite an explicit caller User-Agent with a default/preset one.
+            if name == USER_AGENT {
+                parts
+                    .headers
+                    .entry(name.clone())
+                    .or_insert_with(|| value.clone());
+            } else {
+                parts.headers.insert(name.clone(), value.clone());
+            }
+        }
+
+        let explicit_none = matches!(
+            self.session_key.as_ref().map(|mapping| mapping.location),
+            Some(SessionKeyLocation::None)
+        );
+        if let Some(mapping) = &self.session_key
+            && mapping.location == SessionKeyLocation::Header
+            && let Ok(name) = HeaderName::from_bytes(mapping.name.as_bytes())
+        {
+            parts.headers.entry(name).or_insert_with(session_id_header);
+        }
+        if !explicit_none {
+            opencode(&mut parts);
+        }
         if let Some(sign_in) = &self.sign_in {
             sign_in
                 .authorize(&mut parts)
@@ -134,12 +292,41 @@ impl Http {
         }
         Ok(parts)
     }
+
+    /// Injects the session key into a JSON object request body when configured in `Body` mode.
+    fn inject_session_body(&self, body: Bytes, method: &Method) -> Bytes {
+        let Some(mapping) = &self.session_key else {
+            return body;
+        };
+        if mapping.location != SessionKeyLocation::Body
+            || mapping.name.is_empty()
+            || body.is_empty()
+            || !matches!(*method, Method::POST | Method::PUT | Method::PATCH)
+        {
+            return body;
+        }
+        let Ok(mut value) = serde_json::from_slice::<Value>(&body) else {
+            return body;
+        };
+        let Some(object) = value.as_object_mut() else {
+            return body;
+        };
+        if object.contains_key(&mapping.name) {
+            return body;
+        }
+        object.insert(
+            mapping.name.clone(),
+            Value::String(session_id_str().to_owned()),
+        );
+        serde_json::to_vec(&value).map(Bytes::from).unwrap_or(body)
+    }
 }
 
 impl HttpClientExt for Http {
-    /// `request` as the sign-in authorizes it, sent again while it fails for
-    /// now. A reply that failed for good comes back a reply, its body read
-    /// to the text of its error, for rig to read as it reads any other.
+    /// `request` as authorized, sent again while it fails for now (unless
+    /// `no_retry` is set). A reply that failed for good comes back a reply,
+    /// its body read to the text of its error, for rig to read as it reads
+    /// any other.
     fn send(
         &self,
         request: http::Request<RequestBody>,
@@ -147,21 +334,33 @@ impl HttpClientExt for Http {
     {
         let http = self.clone();
         let (parts, body) = request.into_parts();
+        let body = match body {
+            RequestBody::Bytes(bytes) => {
+                RequestBody::Bytes(http.inject_session_body(bytes, &parts.method))
+            }
+            multipart @ RequestBody::Multipart(_) => multipart,
+        };
         let backoff = match parts.method {
             Method::GET => LIST,
             _ => REPLY,
         };
         async move {
-            let sent = (|| async {
-                let parts = http.authorized(parts.clone()).await?;
-                let request = http::Request::from_parts(parts, body.clone());
+            let sent = if http.no_retry {
+                let parts = http.authorized(parts).await?;
+                let request = http::Request::from_parts(parts, body);
                 http_client::reject_non_success(http.client.send(request).await?).await
-            })
-            .retry(backoff)
-            .when(retryable)
-            .adjust(wait)
-            .notify(|error, wait| tracing::warn!("{error}; asking again in {wait:?}"))
-            .await;
+            } else {
+                (|| async {
+                    let parts = http.authorized(parts.clone()).await?;
+                    let request = http::Request::from_parts(parts, body.clone());
+                    http_client::reject_non_success(http.client.send(request).await?).await
+                })
+                .retry(backoff)
+                .when(retryable)
+                .adjust(wait)
+                .notify(|error, wait| tracing::warn!("{error}; asking again in {wait:?}"))
+                .await
+            };
             let Err(http_client::Error::InvalidStatusCodeWithDetails {
                 status,
                 body,
@@ -182,6 +381,7 @@ impl HttpClientExt for Http {
 #[cfg(test)]
 mod tests {
     use http::header::AUTHORIZATION;
+    use serde_json::json;
 
     use super::*;
 
@@ -194,5 +394,130 @@ mod tests {
             .into_parts();
         let parts = Http::default().authorized(parts).await.unwrap();
         assert_eq!(parts.headers[AUTHORIZATION], "Bearer key");
+        assert!(!parts.headers.contains_key("x-opencode-session"));
+    }
+
+    #[tokio::test]
+    async fn opencode_go_requests_carry_a_session_and_a_name() {
+        let (parts, ()) =
+            http::Request::post("https://opencode.ai/inference/go/openai/v1/chat/completions")
+                .header(USER_AGENT, "rig/0.48")
+                .body(())
+                .unwrap()
+                .into_parts();
+        let parts = Http::default().authorized(parts).await.unwrap();
+        assert!(parts.headers.contains_key("x-opencode-session"));
+        // A caller that names itself keeps its own name.
+        assert_eq!(parts.headers[USER_AGENT], "rig/0.48");
+    }
+
+    #[tokio::test]
+    async fn opencode_fallback_is_suppressed_when_session_key_is_none() {
+        let http = Http::configured(
+            &BTreeMap::new(),
+            Some(&SessionKeyMapping {
+                location: SessionKeyLocation::None,
+                name: String::new(),
+            }),
+            false,
+        )
+        .unwrap();
+        let (parts, ()) =
+            http::Request::post("https://opencode.ai/inference/go/openai/v1/chat/completions")
+                .body(())
+                .unwrap()
+                .into_parts();
+        let parts = http.authorized(parts).await.unwrap();
+        assert!(!parts.headers.contains_key("x-opencode-session"));
+    }
+
+    #[tokio::test]
+    async fn custom_headers_and_session_key_header_are_injected() {
+        let mut headers = BTreeMap::new();
+        headers.insert("X-Custom".to_owned(), "abc".to_owned());
+        headers.insert("User-Agent".to_owned(), "Koharu".to_owned());
+        let http = Http::configured(
+            &headers,
+            Some(&SessionKeyMapping {
+                location: SessionKeyLocation::Header,
+                name: "X-Session-Id".to_owned(),
+            }),
+            false,
+        )
+        .unwrap();
+
+        // Caller User-Agent is preserved.
+        let (parts, ()) = http::Request::post("https://example.com/v1/chat/completions")
+            .header(USER_AGENT, "caller/1.0")
+            .body(())
+            .unwrap()
+            .into_parts();
+        let parts = http.authorized(parts).await.unwrap();
+        assert_eq!(parts.headers["x-custom"], "abc");
+        assert_eq!(parts.headers[USER_AGENT], "caller/1.0");
+        assert!(parts.headers.contains_key("x-session-id"));
+
+        // Without caller User-Agent, endpoint User-Agent applies.
+        let (parts, ()) = http::Request::post("https://example.com/v1/chat/completions")
+            .body(())
+            .unwrap()
+            .into_parts();
+        let parts = http.authorized(parts).await.unwrap();
+        assert_eq!(parts.headers[USER_AGENT], "Koharu");
+    }
+
+    #[test]
+    fn body_session_key_is_injected_only_when_absent() {
+        let http = Http::configured(
+            &BTreeMap::new(),
+            Some(&SessionKeyMapping {
+                location: SessionKeyLocation::Body,
+                name: "session_id".to_owned(),
+            }),
+            false,
+        )
+        .unwrap();
+        let injected =
+            http.inject_session_body(Bytes::from_static(br#"{"model":"x"}"#), &Method::POST);
+        let parsed: Value = serde_json::from_slice(&injected).unwrap();
+        assert_eq!(parsed["model"], "x");
+        assert_eq!(parsed["session_id"].as_str(), Some(session_id_str()));
+
+        let preserved = http.inject_session_body(
+            Bytes::from_static(br#"{"model":"x","session_id":"mine"}"#),
+            &Method::POST,
+        );
+        let parsed: Value = serde_json::from_slice(&preserved).unwrap();
+        assert_eq!(parsed, json!({"model": "x", "session_id": "mine"}));
+    }
+
+    #[test]
+    fn header_and_session_validation_rejects_control_characters() {
+        let mut bad = BTreeMap::new();
+        bad.insert("X-Test".to_owned(), "ok\r\nX-Evil: 1".to_owned());
+        assert!(Http::configured(&bad, None, false).is_err());
+
+        assert!(
+            Http::configured(
+                &BTreeMap::new(),
+                Some(&SessionKeyMapping {
+                    location: SessionKeyLocation::Header,
+                    name: "X-Bad\nHeader".to_owned(),
+                }),
+                false,
+            )
+            .is_err()
+        );
+        assert!(
+            Http::configured(
+                &BTreeMap::new(),
+                Some(&SessionKeyMapping {
+                    location: SessionKeyLocation::Body,
+                    name: "bad\0key".to_owned(),
+                }),
+                false,
+            )
+            .is_err()
+        );
     }
 }

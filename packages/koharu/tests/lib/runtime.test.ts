@@ -24,7 +24,7 @@ const preferences: Preferences = {
   pipeline: {},
   renderer: { styles: { antique: { Latn: { family: 'CCWildWords' } } } },
   agent: {},
-  providers: {},
+  providers: { endpoints: [], profiles: [], show_local_models: true },
 }
 
 /** The desktop with `open` as its open project, empty. */
