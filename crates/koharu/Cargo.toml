@@ -24,7 +24,6 @@ serde_json = { workspace = true }
 tauri = { workspace = true }
 tauri-plugin-opener = { workspace = true }
 tauri-plugin-process = { workspace = true }
-tauri-plugin-updater = { workspace = true }
 tauri-runtime-cef = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

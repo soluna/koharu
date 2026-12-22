@@ -1,7 +1,7 @@
 'use client'
 
 import * as Sentry from '@sentry/nextjs'
-import { useIsMutating, useMutation } from '@tanstack/react-query'
+import { useIsMutating } from '@tanstack/react-query'
 import { invoke } from '@tauri-apps/api/core'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { BookOpen, FilePlus2, FolderOpen, LoaderCircle, PenLine } from 'lucide-react'
@@ -10,7 +10,6 @@ import { useState, type ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { AboutDialog } from '@/components/app/AboutDialog'
-import { checkForUpdates } from '@/components/app/Updater'
 import { useMacOS, WindowControls } from '@/components/app/WindowChrome'
 import { Choice } from '@/components/controls/Choice'
 import { zoomStep } from '@/components/editor/CanvasWorkspace'
@@ -111,7 +110,6 @@ export function TitleBar() {
   const covered = settingsOpen || reading
   const { importPages, importing } = useImportPages()
   const paste = usePaste()
-  const updateCheck = useMutation({ mutationFn: () => checkForUpdates(true) })
   const exportable = pages.map(({ id }) => id).filter((id) => selectedPages.includes(id))
 
   /** Sentry's feedback form, in the interface's language; it leaves the page when it closes. */
@@ -387,31 +385,15 @@ export function TitleBar() {
             <MenubarContent>
               <MenubarItem
                 onClick={() =>
-                  void openUrl('https://github.com/koharu-rs/koharu').catch(() => undefined)
+                  void openUrl('https://github.com/soluna/koharu').catch(() => undefined)
                 }
               >
                 {t('menu.github')}
-              </MenubarItem>
-              <MenubarItem
-                onClick={() => void openUrl('https://discord.gg/mHvHkxGnUY').catch(() => undefined)}
-              >
-                {t('menu.discord')}
-              </MenubarItem>
-              <MenubarSeparator />
-              <MenubarItem
-                onClick={() =>
-                  void openUrl('https://github.com/sponsors/mayocream').catch(() => undefined)
-                }
-              >
-                {t('menu.donate')}
               </MenubarItem>
               <MenubarItem onClick={() => void sendFeedback().catch(() => undefined)}>
                 {t('menu.feedback')}
               </MenubarItem>
               <MenubarSeparator />
-              <MenubarItem disabled={updateCheck.isPending} onClick={() => updateCheck.mutate()}>
-                {t('menu.checkForUpdates')}
-              </MenubarItem>
               <MenubarItem onClick={() => setAboutOpen(true)}>{t('menu.about')}</MenubarItem>
             </MenubarContent>
           </MenubarMenu>
