@@ -6,7 +6,6 @@ use std::{
     sync::Arc,
 };
 
-use parking_lot::RwLock;
 use rig_agent::tool::ToolSet;
 use rig_core::{
     completion::{
@@ -30,23 +29,24 @@ use rmcp::{
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::{Tools, tools::refusal};
+use crate::tools::refusal;
 
 /// The MCP server, serving `/mcp` until dropped.
 pub struct McpServer {
     address: SocketAddr,
-    project: Arc<RwLock<Option<Tools>>>,
     cancel: CancellationToken,
 }
 
 impl McpServer {
     /// Serves `toolset`'s tools on 127.0.0.1 at `port`, or a free port for
-    /// 0, with no project open.
-    pub async fn start(port: u16, toolset: ToolSet) -> anyhow::Result<Self> {
+    /// 0. Each call resolves the current project through `context`.
+    pub async fn start(port: u16, toolset: ToolSet, context: ToolContext) -> anyhow::Result<Self> {
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
         let address = listener.local_addr()?;
-        let handler = Handler::new(toolset);
-        let project = Arc::clone(&handler.project);
+        let handler = Handler {
+            tools: toolset,
+            context,
+        };
         let cancel = CancellationToken::new();
         // A browser sends an `Origin` and an MCP client doesn't, so refusing
         // every one keeps web pages out, as the MCP spec asks of a local
@@ -69,20 +69,11 @@ impl McpServer {
                 tracing::warn!("the MCP server stopped: {error}");
             }
         });
-        Ok(Self {
-            address,
-            project,
-            cancel,
-        })
+        Ok(Self { address, cancel })
     }
 
     pub fn address(&self) -> SocketAddr {
         self.address
-    }
-
-    /// The project calls go to from now on, or none.
-    pub fn open(&self, tools: Option<Tools>) {
-        *self.project.write() = tools;
     }
 }
 
@@ -96,18 +87,11 @@ impl Drop for McpServer {
 /// open.
 #[derive(Clone)]
 struct Handler {
-    project: Arc<RwLock<Option<Tools>>>,
     tools: ToolSet,
+    context: ToolContext,
 }
 
 impl Handler {
-    fn new(tools: ToolSet) -> Self {
-        Self {
-            project: Arc::default(),
-            tools,
-        }
-    }
-
     /// Runs the tool `name` on the open project, its arguments held to its
     /// schema first, as an op the schema leaves out would still parse.
     async fn answer(&self, name: &str, arguments: Value) -> CallToolResult {
@@ -116,11 +100,7 @@ impl Handler {
         if let Some(refusal) = tool.and_then(|tool| refusal(&tool.parameters, &arguments)) {
             return CallToolResult::error(vec![ContentBlock::text(refusal)]);
         }
-        let mut context = self
-            .project
-            .read()
-            .as_ref()
-            .map_or_else(ToolContext::default, Tools::tool_context);
+        let mut context = self.context.clone();
         let result = self
             .tools
             .execute(name, arguments.to_string(), &mut context)
@@ -203,10 +183,11 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::Tools;
 
     #[tokio::test]
     async fn a_request_with_an_origin_is_refused() {
-        let server = McpServer::start(0, Tools::toolset())
+        let server = McpServer::start(0, Tools::toolset(), ToolContext::default())
             .await
             .expect("a server");
         let response = reqwest::Client::new()
@@ -236,9 +217,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_call_with_no_project_open_fails() {
-        let result = Handler::new(Tools::toolset())
-            .answer("get_project", json!({}))
-            .await;
+        let result = Handler {
+            tools: Tools::toolset(),
+            context: ToolContext::default(),
+        }
+        .answer("get_project", json!({}))
+        .await;
         assert_eq!(result.is_error, Some(true));
         assert_eq!(text(&result), "no project is open");
     }
@@ -248,9 +232,12 @@ mod tests {
     #[tokio::test]
     async fn a_call_that_does_not_fit_its_tool_is_refused() {
         let arguments = json!({"label": "x", "ops": [{"op": "add_file", "bytes": []}]});
-        let result = Handler::new(Tools::toolset())
-            .answer("edit", arguments)
-            .await;
+        let result = Handler {
+            tools: Tools::toolset(),
+            context: ToolContext::default(),
+        }
+        .answer("edit", arguments)
+        .await;
         assert_eq!(result.is_error, Some(true));
         assert!(text(&result).contains("schema"), "{}", text(&result));
     }

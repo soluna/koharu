@@ -13,9 +13,14 @@ use image::{
     DynamicImage, ImageFormat, Rgba, RgbaImage,
     imageops::{self, FilterType},
 };
-use koharu_pipeline::{Event, Pipeline, Request, RunId, Stage, Target};
+use koharu_pipeline::{
+    Detector, Event, Inpainter, Pipeline, PipelineConfig, Recognizer, Request, RunId, Stage,
+    Target, TranslatorConfig,
+};
 use koharu_renderer::Renderer;
-use koharu_scene::{Bounds, Change, LayerId, Op, PageId, Query, Session, Transform};
+use koharu_scene::{
+    Bounds, Change, Edit as SceneEdit, LayerId, Op, PageId, Query, Revision, Session, Transform,
+};
 use kurbo::{BezPath, Shape as _};
 use parking_lot::Mutex;
 use rig_agent::tool::ToolSet;
@@ -26,7 +31,11 @@ use rig_core::{
     },
     tool::{Tool, ToolContext, ToolExecutionError, validate::validate},
 };
-use schemars::{JsonSchema, generate::SchemaSettings};
+use schemars::{
+    JsonSchema, Schema,
+    generate::SchemaSettings,
+    transform::{RecursiveTransform, Transform as _},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -81,73 +90,152 @@ impl Tools {
         &self.renderer
     }
 
+    /// Applies one scene edit when the project still has `expected` as its
+    /// current revision. The check and edit share the session lock.
+    pub fn apply(
+        &self,
+        edit: SceneEdit,
+        expected: Option<&Revision>,
+    ) -> Result<Change, ToolExecutionError> {
+        let mut session = self.session.lock();
+        session.check_revision(expected).map_err(failed)?;
+        session.apply(edit).map_err(failed)
+    }
+
     /// The context a call on this project runs with.
     pub fn tool_context(&self) -> ToolContext {
-        ToolContext::default().with_scope(Arc::new(self.clone()))
+        let tools = self.clone();
+        tool_context(move || Some(tools.clone()))
     }
 
     /// The project's outline, which goes with each of the agent's requests.
     pub fn context(&self) -> anyhow::Result<Value> {
-        let answer = self.session.lock().query(Query::GetProject)?;
-        let mut project = serde_json::to_value(answer)?;
+        let mut project = self.query(Query::GetProject)?;
         outline(&mut project);
         Ok(project)
+    }
+
+    fn query(&self, query: Query) -> anyhow::Result<Value> {
+        let session = self.session.lock();
+        let mut answer = serde_json::to_value(session.query(query)?)?;
+        answer["revision"] = json!(session.revision());
+        Ok(answer)
     }
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct PageArgs {
-    /// The page.
     page: PageId,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct LayerArgs {
-    /// The layer to read.
     layer: LayerId,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct EditArgs {
-    /// What the edit does, for the undo menu.
+    /// Undo menu label.
     label: String,
-    /// The ops, applied in order. A later op can refer to a page or layer an
-    /// earlier one made by the `$label` it gave as `id`.
+    /// In order. Use a page or layer ID, or the `$label` assigned as `id` by an earlier op.
     ops: Vec<Op>,
+    /// Require this project revision.
+    expected_revision: Option<Revision>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RunArgs {
-    /// What the run works on.
     target: Target,
-    /// The stages to run; each page's run in the order detect, recognize,
-    /// inpaint, translate.
+    /// Per page in order of detect, recognize, inpaint, translate.
     stages: BTreeSet<Stage>,
+    /// This run only. Omitted fields inherit current settings.
+    overrides: Option<RunOverrides>,
+    /// Require this project revision.
+    expected_revision: Option<Revision>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RunOverrides {
+    detector_model: Option<Detector>,
+    detector_onomatopoeia: Option<bool>,
+    detector_style: Option<bool>,
+    recognizer_model: Option<Recognizer>,
+    inpainter_model: Option<Inpainter>,
+    inpainter_prompt: Option<String>,
+    /// Model reference (prefix/id).
+    translator_model: Option<String>,
+    /// Target language tag, e.g. zh-Hans.
+    translator_target: Option<String>,
+    translator_instructions: Option<String>,
+    translator_vision: Option<bool>,
+}
+
+impl RunOverrides {
+    fn apply(self, pipeline: &Pipeline) -> Result<PipelineConfig, ToolExecutionError> {
+        let mut config = pipeline.config();
+        if let Some(model) = self.detector_model {
+            config.detector.model = model;
+        }
+        if let Some(onomatopoeia) = self.detector_onomatopoeia {
+            config.detector.onomatopoeia = onomatopoeia;
+        }
+        if let Some(style) = self.detector_style {
+            config.detector.style = style;
+        }
+        if let Some(model) = self.recognizer_model {
+            config.recognizer.model = model;
+        }
+        if let Some(model) = self.inpainter_model {
+            config.inpainter.model = model;
+        }
+        if let Some(prompt) = self.inpainter_prompt {
+            config.inpainter.prompt = prompt;
+        }
+        if let Some(model) = self.translator_model {
+            if !model.contains('/')
+                || model.split('/').any(str::is_empty)
+                || model.contains(char::is_whitespace)
+            {
+                return Err(failed("translator_model must be a prefix/id reference"));
+            }
+            config.translator.model = model;
+        }
+        if let Some(target) = self.translator_target {
+            // TranslatorConfig checks the tag against CLDR as well as parsing it.
+            let parsed: TranslatorConfig =
+                serde_json::from_value(json!({"target": target})).map_err(failed)?;
+            config.translator.target = parsed.target;
+        }
+        if let Some(instructions) = self.translator_instructions {
+            config.translator.instructions = instructions;
+        }
+        if let Some(vision) = self.translator_vision {
+            config.translator.vision = vision;
+        }
+        Ok(config)
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct WaitArgs {
-    /// The run, as `run` answered it.
+    /// ID returned by `run`.
     run: RunId,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ViewArgs {
-    /// The page.
     page: PageId,
-    /// Look at the page's scan alone, as it was imported, without its layers:
-    /// what a block's source says, whether or not it's been cleaned up.
+    /// Show the imported scan without layers or cleanup.
     #[serde(default)]
     original: bool,
-    /// The part of the page to look at, in page pixels, such as a block's
-    /// source bounds with some room around them; the whole page when left
-    /// out.
+    /// Crop in page pixels. Defaults to the whole page.
     region: Option<Bounds>,
 }
 
@@ -167,8 +255,7 @@ impl Tool for GetProject {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        "The project's pages in order, each with how many blocks it has and how many are translated."
-            .to_owned()
+        "List pages in order with total and translated block counts.".to_owned()
     }
 
     fn parameters(&self) -> Value {
@@ -193,9 +280,8 @@ impl Tool for GetPage {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        "A page with its size, its scan, and its layers nested in reading order: panels, \
-         balloons, and blocks, each block with its source and translation. A path is shown by \
-         its bounds; get_layer has it, with a layer's attributes, its mask, and its clean-up."
+        "Read page size, scan and nested layers in reading order with source and translation. \
+         Use get_layer for paths beyond bounds, attributes, masks and cleanup."
             .to_owned()
     }
 
@@ -222,7 +308,7 @@ impl Tool for GetLayer {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        "One layer with all its values, and what's inside it as get_page shows it.".to_owned()
+        "Read a full layer with children as in get_page.".to_owned()
     }
 
     fn parameters(&self) -> Value {
@@ -248,9 +334,7 @@ impl Tool for Edit {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        "Change the project with the scene's ops, all of them as one undo step, or none if one \
-         fails. Answers what changed."
-            .to_owned()
+        "Apply all ops as one undo step or none on failure. Return changes.".to_owned()
     }
 
     fn parameters(&self) -> Value {
@@ -265,7 +349,7 @@ impl Tool for Edit {
         };
         // On a blocking thread, an edit already applying finishes even when
         // the call is dropped, and it applies whole or not at all.
-        tokio::task::spawn_blocking(move || tools.session.lock().apply(edit).map_err(failed))
+        tokio::task::spawn_blocking(move || tools.apply(edit, args.expected_revision.as_ref()))
             .await
             .map_err(failed)?
     }
@@ -280,9 +364,8 @@ impl Tool for Run {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        "Run the pipeline's stages on the project, some pages, some blocks, or a painted area, \
-         replacing what they wrote before. Answers the run's id at once; the run goes on in the \
-         background, and wait follows it."
+        "Run selected stages in the background, replacing their prior results. \
+         Returns an ID for wait."
             .to_owned()
     }
 
@@ -292,10 +375,15 @@ impl Tool for Run {
 
     async fn call(&self, context: &mut ToolContext, args: RunArgs) -> Result<String, Self::Error> {
         let tools = project(context)?;
+        let config = args
+            .overrides
+            .map(|overrides| overrides.apply(&tools.pipeline))
+            .transpose()?;
         let request = Request {
             target: args.target,
             stages: args.stages,
-            config: None,
+            config,
+            expected_revision: args.expected_revision,
         };
         let run = tools
             .pipeline
@@ -336,9 +424,7 @@ impl Tool for Unload {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        "Unload every model the pipeline loaded, as Edit → Unload Models does, once the GPU's \
-         current work ends, to give its memory back. A later run loads what it needs again."
-            .to_owned()
+        "Free pipeline models after current GPU work. Later runs reload as needed.".to_owned()
     }
 
     fn parameters(&self) -> Value {
@@ -360,10 +446,8 @@ impl Tool for Wait {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        "Wait up to 30 seconds for a run to end, then answer what it told so far, in order: how \
-         many page stages it does, each page's stages as they started and finished, or failed \
-         on that page alone, and last, once it ended, how: done, failed with its reason, or \
-         stopped."
+        "Wait up to 30s for completion. Return ordered history with stage count, per-page \
+         starts, finishes and failures, then final status (done, failed with reason or stopped) when available."
             .to_owned()
     }
 
@@ -394,9 +478,8 @@ impl Tool for View {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        "Look at a page as the editor draws it, its translations and clean-ups included, or at its \
-         scan alone, 1,280 pixels on its longer side. A region fills those, so look at one to read \
-         small text."
+        "View the rendered page including translations and cleanup. Crop for small text \
+         (1280px on the longer side)."
             .to_owned()
     }
 
@@ -444,11 +527,20 @@ impl Tool for View {
     }
 }
 
-/// The open project the call runs on.
-pub fn project(context: &ToolContext) -> Result<Arc<Tools>, ToolExecutionError> {
-    context
-        .scope::<Tools>()
-        .ok_or_else(|| ToolExecutionError::other("no project is open"))
+struct ProjectSource(Box<dyn Fn() -> Option<Tools> + Send + Sync>);
+
+/// Resolve at each tool call. A single model request can open a project and
+/// then use it, without keeping a previous project's file locked.
+pub fn tool_context(current: impl Fn() -> Option<Tools> + Send + Sync + 'static) -> ToolContext {
+    ToolContext::default().with_scope(Arc::new(ProjectSource(Box::new(current))))
+}
+
+pub(crate) fn current(context: &ToolContext) -> Option<Tools> {
+    (context.scope::<ProjectSource>()?.0)()
+}
+
+pub fn project(context: &ToolContext) -> Result<Tools, ToolExecutionError> {
+    current(context).ok_or_else(|| ToolExecutionError::other("no project is open"))
 }
 
 /// `query`'s answer, the project's own values, cut by `cut` to what a model
@@ -460,8 +552,7 @@ async fn query(
 ) -> Result<Value, ToolExecutionError> {
     let tools = project(context)?;
     tokio::task::spawn_blocking(move || {
-        let answer = tools.session.lock().query(query).map_err(failed)?;
-        let mut answer = serde_json::to_value(answer).map_err(failed)?;
+        let mut answer = tools.query(query).map_err(failed)?;
         cut(&mut answer);
         Ok(answer)
     })
@@ -534,14 +625,25 @@ pub(crate) fn refusal(schema: &Value, arguments: &Value) -> Option<String> {
 /// schema that refers to definitions. It names no meta-schema, which a model
 /// has no use for and every tool would repeat.
 pub fn schema<T: JsonSchema>() -> Value {
-    let schema = SchemaSettings::draft2020_12()
+    let mut schema = SchemaSettings::draft2020_12()
         .with(|settings| {
             settings.inline_subschemas = true;
             settings.meta_schema = None;
         })
         .into_generator()
         .into_root_schema_for::<T>();
-    serde_json::to_value(schema).unwrap_or_default()
+    schema.remove("title");
+    // Inlining repeats the same guidance at every use of a type, especially edit's IDs.
+    let mut descriptions = BTreeSet::new();
+    RecursiveTransform(|part: &mut Schema| {
+        if let Some(text) = part.get("description").and_then(Value::as_str)
+            && !descriptions.insert(text.to_owned())
+        {
+            part.remove("description");
+        }
+    })
+    .transform(&mut schema);
+    schema.to_value()
 }
 
 /// `drawn` as the model sees it: over white, scaled to `SIGHT`, as a JPEG in
@@ -626,6 +728,73 @@ mod tests {
             .map(|tool| tool.description.len() + tool.parameters.to_string().len())
             .sum();
         assert!(taken < 32_000, "{taken} characters");
+    }
+
+    #[tokio::test]
+    async fn overrides_merge_with_current_settings_for_one_run() {
+        let mut defaults = PipelineConfig::default();
+        defaults.detector.dilation = Some(6);
+        defaults.translator.instructions = "Keep names".into();
+        defaults.translator.vision = true;
+        let pipeline = Pipeline::new(defaults.clone());
+        let input = json!({
+            "target": "project", "stages": ["translate"],
+            "overrides": {
+                "detector_model": "koharu-layout-highres",
+                "detector_onomatopoeia": true, "detector_style": true,
+                "recognizer_model": "manga-ocr-ar",
+                "inpainter_model": "flux3-klein", "inpainter_prompt": "Paper",
+                "translator_model": "profile/editor", "translator_target": "zh-Hans",
+                "translator_vision": false
+            }
+        });
+        assert_eq!(refusal(&Run.parameters(), &input), None);
+        let args: RunArgs = serde_json::from_value(input).unwrap();
+        let config = args.overrides.unwrap().apply(&pipeline).unwrap();
+        let mut expected = defaults.clone();
+        expected.detector.onomatopoeia = true;
+        expected.detector.style = true;
+        expected.recognizer.model = Recognizer::MangaOcrAr;
+        expected.inpainter.model = Inpainter::Flux3Klein;
+        expected.inpainter.prompt = "Paper".into();
+        expected.translator.model = "profile/editor".into();
+        expected.translator.target = "zh-Hans".parse().unwrap();
+        expected.translator.vision = false;
+        assert_eq!(config, expected);
+        assert_eq!(pipeline.config(), defaults);
+    }
+
+    #[test]
+    fn overrides_reject_unknown_settings_and_invalid_types() {
+        let schema = Run.parameters();
+        for overrides in [
+            json!({"api_key": "secret"}),
+            json!({"translator_endpoint": "https://example.org"}),
+            json!({"recognizer_model": "unknown"}),
+            json!({"translator_vision": "false"}),
+        ] {
+            let input =
+                json!({"target": "project", "stages": ["translate"], "overrides": overrides});
+            assert!(refusal(&schema, &input).is_some(), "{input}");
+            assert!(serde_json::from_value::<RunArgs>(input).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_translation_settings_leave_defaults_intact() {
+        let defaults = PipelineConfig::default();
+        let pipeline = Pipeline::new(defaults.clone());
+        for input in [
+            json!({"detector_style": true, "translator_target": "xx"}),
+            json!({"translator_model": "model"}),
+            json!({"translator_model": "/model"}),
+            json!({"translator_model": "profile/ "}),
+            json!({"translator_model": "profile/"}),
+        ] {
+            let overrides: RunOverrides = serde_json::from_value(input).unwrap();
+            assert!(overrides.apply(&pipeline).is_err());
+            assert_eq!(pipeline.config(), defaults);
+        }
     }
 
     /// What agents never send is skipped by schemars attributes on `Op`.
@@ -738,6 +907,30 @@ mod tests {
         assert_eq!(
             history.steps.last().map(String::as_str),
             Some("Add rasters")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_edit_refuses_a_stale_expected_revision() {
+        let (_dir, tools) = open();
+        let page = add_page(&tools, 100, 100);
+        let stale = tools.session.lock().revision();
+        add_page(&tools, 100, 100);
+        let args = json!({
+            "label": "stale edit",
+            "expected_revision": stale,
+            "ops": [{"op": "add_layer", "page": page, "index": 0, "layer": {"kind": "raster"}}]
+        });
+        let error = Edit
+            .call(
+                &mut tools.tool_context(),
+                serde_json::from_value(args).expect("an edit"),
+            )
+            .await
+            .expect_err("the revision is stale");
+        assert!(
+            error.to_string().contains("project revision changed"),
+            "{error}"
         );
     }
 

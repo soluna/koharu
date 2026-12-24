@@ -20,9 +20,9 @@ const STEPS: usize = 20;
 /// How many changes a slow listener can fall behind by.
 const CHANGES: usize = 256;
 
-/// One open project, holding the file's lock until it's dropped.
+/// A project's file lock lasts until the session is closed or dropped.
 pub struct Session {
-    store: Store,
+    store: Option<Store>,
     path: PathBuf,
     project: Project,
     revision: Revision,
@@ -65,7 +65,7 @@ impl Session {
 
     fn assemble(store: Store, path: &Path, project: Project) -> Self {
         Self {
-            store,
+            store: Some(store),
             path: path.to_owned(),
             project,
             revision: Revision::new(),
@@ -95,7 +95,7 @@ impl Session {
 
     /// The file's format version.
     pub(crate) fn version(&self) -> Result<String> {
-        self.store.version()
+        self.store.as_ref().ok_or(Error::Closed)?.version()
     }
 
     /// The project as it is now, in O(1). It takes no lock and stays as it is
@@ -109,6 +109,26 @@ impl Session {
     #[must_use]
     pub fn revision(&self) -> Revision {
         self.revision.clone()
+    }
+
+    /// Release the file lock even if background work still holds a session
+    /// handle. Late writes cannot reach a subsequently reopened file.
+    pub fn close(&mut self) {
+        self.store = None;
+    }
+
+    /// Check under the same lock as the operation that depends on this state.
+    pub fn check_revision(&self, expected: Option<&Revision>) -> Result<()> {
+        self.store.as_ref().ok_or(Error::Closed)?;
+        if let Some(expected) = expected
+            && expected != &self.revision
+        {
+            return Err(Error::Rejected(format!(
+                "project revision changed: expected {}, current {}",
+                expected.0, self.revision.0
+            )));
+        }
+        Ok(())
     }
 
     #[must_use]
@@ -128,13 +148,13 @@ impl Session {
     /// written and no step added, for a host to show a value while it's
     /// still being chosen.
     pub fn preview(&mut self, edit: &Edit) -> Result<Project> {
-        let tx = self.store.trial()?;
+        let tx = self.store.as_mut().ok_or(Error::Closed)?.trial()?;
         Ok(edit::run(&self.project, edit, &tx)?.0)
     }
 
     /// Runs `edit` as one undo step. If it fails, nothing changes.
     pub fn apply(&mut self, edit: Edit) -> Result<Change> {
-        let tx = self.store.begin()?;
+        let tx = self.store.as_mut().ok_or(Error::Closed)?.begin()?;
         let (next, created) = edit::run(&self.project, &edit, &tx)?;
         tx.write_diff(&self.project, &next)?;
         // An edit that changes nothing still commits, so a file it added is
@@ -208,7 +228,11 @@ impl Session {
                 })
             })
             .collect();
-        let bytes = self.store.blobs(wanted.iter().map(|(_, hash)| *hash))?;
+        let bytes = self
+            .store
+            .as_ref()
+            .ok_or(Error::Closed)?
+            .blobs(wanted.iter().map(|(_, hash)| *hash))?;
         let stored: Vec<_> = wanted
             .iter()
             .zip(bytes)
@@ -265,7 +289,7 @@ impl Session {
 
     /// An imported file's bytes.
     pub fn file(&self, hash: &Hash) -> Result<Vec<u8>> {
-        let mut bytes = self.store.blobs([hash])?;
+        let mut bytes = self.store.as_ref().ok_or(Error::Closed)?.blobs([hash])?;
         Ok(bytes.pop().expect("one hash reads one blob"))
     }
 
@@ -302,7 +326,7 @@ impl Session {
             true => &self.undo[step].project,
             false => &self.redo[total - step].project,
         };
-        let tx = self.store.begin()?;
+        let tx = self.store.as_mut().ok_or(Error::Closed)?.begin()?;
         tx.write_diff(&self.project, target)?;
         tx.commit()?;
         let before = self.project.clone();
@@ -378,12 +402,16 @@ mod tests {
         let limit = |session: &Session, pages: i64| {
             session
                 .store
+                .as_ref()
+                .expect("open")
                 .conn()
                 .query_row(&format!("PRAGMA max_page_count = {pages}"), [], |_| Ok(()))
                 .expect("a limit");
         };
         let pages: i64 = session
             .store
+            .as_ref()
+            .expect("open")
             .conn()
             .query_row("PRAGMA page_count", [], |row| row.get(0))
             .expect("a page count");

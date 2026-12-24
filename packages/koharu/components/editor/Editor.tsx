@@ -38,8 +38,12 @@ export function Editor() {
     })
     return () => void unlisten.then((stop) => stop())
   }, [])
-  // Find shows in the right pane, which may be collapsed.
+  // Find and the agent can open in a collapsed pane.
   const inspector = usePanelRef()
+  const agentShown = useKoharuStore((state) => state.panel === 'agent' && !state.reading)
+  useEffect(() => {
+    if (agentShown) inspector.current?.expand()
+  }, [agentShown, inspector])
   const finding = useFind((state) => state.opened)
   useEffect(() => {
     if (finding) inspector.current?.expand()
@@ -52,9 +56,11 @@ export function Editor() {
   return (
     <ColorSamplingProvider>
       <div className='relative min-h-0 flex-1 bg-transparent'>
-        <ActivityCenter />
         {reading ? (
-          <Reader />
+          <>
+            <ActivityCenter />
+            <Reader />
+          </>
         ) : (
           <ResizablePanelGroup
             id='editor'
@@ -82,6 +88,8 @@ export function Editor() {
               className='workspace-corner-mask relative z-10 min-h-0 rounded-tl-2xl bg-transparent shadow-[var(--shadow-content)]'
             >
               <div className='relative flex h-full min-h-0 w-full'>
+                {/* Keep progress and stop controls clear of the agent's composer. */}
+                <ActivityCenter />
                 <div
                   className={cn(
                     'h-full min-h-0 shrink-0 overflow-hidden',

@@ -133,6 +133,7 @@ async fn main() -> Result<()> {
         target: Target::Project,
         stages: cli.stages.into_iter().collect(),
         config: None,
+        expected_revision: None,
     };
     let run = pipeline.run(Arc::clone(&session), request)?;
     let pages: Vec<_> = session

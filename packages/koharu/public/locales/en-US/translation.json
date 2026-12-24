@@ -27,6 +27,7 @@
     "emptyDescription": "Ask the agent to inspect, translate, edit, or process this project. It will view page images only when needed.",
     "emptyTitle": "What should Koharu do?",
     "failed": "The agent request failed.",
+    "homeDescription": "Ask Koharu to create or open a project and say what to do next in the same message.",
     "loading": "Loading agent…",
     "message": "Message Koharu Agent",
     "model": "Model",
@@ -425,6 +426,12 @@
     "translationLabel": "{{name}} translation",
     "unlock": "Unlock {{name}}",
     "unlocked": "Unlocked"
+  },
+  "mcp": {
+    "failed": "MCP server unavailable: {{error}}",
+    "label": "MCP",
+    "running": "MCP server running at {{address}}",
+    "starting": "MCP server starting"
   },
   "menu": {
     "about": "About",

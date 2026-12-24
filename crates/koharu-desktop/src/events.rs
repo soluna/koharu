@@ -21,6 +21,22 @@ pub struct Event<T> {
     payload: PhantomData<fn(T)>,
 }
 
+/// Only project changes initiated by the in-app agent carry its conversation.
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct ProjectEvent {
+    pub name: Option<String>,
+    pub keep_chat: bool,
+}
+
+/// The desktop MCP server's lifecycle, available to the interface and Agent.
+#[derive(Clone, Debug, Serialize, specta::Type)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum McpStatus {
+    Starting,
+    Running { address: String },
+    Failed { error: String },
+}
+
 impl<T: Type> Event<T> {
     const fn new(name: &'static str) -> Self {
         Self {
@@ -46,7 +62,9 @@ impl<T: Serialize + Clone> Event<T> {
 /// An edit, undo, or redo of the open project, from whichever writer.
 pub const CHANGE: Event<Change> = Event::new("change");
 /// The open project's name, or none once it closes.
-pub const PROJECT: Event<Option<String>> = Event::new("project");
+pub const PROJECT: Event<ProjectEvent> = Event::new("project");
+/// The library changed independently of the current project.
+pub const PROJECTS: Event<()> = Event::new("projects");
 /// The page the canvas shows.
 pub const PAGE: Event<Option<PageId>> = Event::new("page");
 /// The selection a canvas gesture made.
@@ -77,12 +95,15 @@ pub const PIPELINE: Event<PipelineEvent> = Event::new("pipeline");
 pub const DOWNLOAD: Event<Transfer> = Event::new("download");
 /// An extension's chapter loading into the open project, as it goes.
 pub const CHAPTER: Event<Loading> = Event::new("chapter");
+/// The desktop MCP server's current lifecycle state.
+pub const MCP_STATUS: Event<McpStatus> = Event::new("mcp_status");
 
 /// Every event's name and payload, for the bindings.
 pub fn bindings(types: &mut Types) -> Vec<(&'static str, DataType)> {
     vec![
         CHANGE.binding(types),
         PROJECT.binding(types),
+        PROJECTS.binding(types),
         PAGE.binding(types),
         SELECTION.binding(types),
         SELECTION_BOUNDS.binding(types),
@@ -97,5 +118,6 @@ pub fn bindings(types: &mut Types) -> Vec<(&'static str, DataType)> {
         PIPELINE.binding(types),
         DOWNLOAD.binding(types),
         CHAPTER.binding(types),
+        MCP_STATUS.binding(types),
     ]
 }

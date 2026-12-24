@@ -2,12 +2,14 @@
 
 import { useMutation } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { Folder, FolderPlus, Library, Plus, Settings, Trash2 } from 'lucide-react'
+import { Bot, Folder, FolderPlus, Library, Plus, Settings, Trash2 } from 'lucide-react'
 import { useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ListSearch } from '@/components/controls/PickerSearch'
+import { AgentPanel } from '@/components/editor/AgentPanel'
 import { Gallery } from '@/components/start/Gallery'
+import { useConversation } from '@/lib/agent'
 import { pageKey, projectKey, projectsKey, refresh, useProjects } from '@/lib/queries'
 import { useKoharuStore } from '@/lib/store'
 import { commands } from '@koharu/ipc/protocol'
@@ -24,6 +26,7 @@ import {
 } from '@koharu/ui/components/alert-dialog'
 import { Button } from '@koharu/ui/components/button'
 import { useComboboxFilter } from '@koharu/ui/components/combobox'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@koharu/ui/components/dialog'
 import { Input } from '@koharu/ui/components/input'
 import { ScrollArea } from '@koharu/ui/components/scroll-area'
 import { ToggleGroup, ToggleGroupItem } from '@koharu/ui/components/toggle-group'
@@ -35,6 +38,7 @@ export function StartView() {
   const galleryOpen = useKoharuStore((state) => state.galleryOpen)
   const setGalleryOpen = useKoharuStore((state) => state.setGalleryOpen)
   const setReading = useKoharuStore((state) => state.setReading)
+  const agentOpen = useConversation((state) => state.homeOpen)
   const list = useProjects()
   const projects = list.data ?? []
   const [query, setQuery] = useState('')
@@ -108,6 +112,16 @@ export function StartView() {
                   <Library className='size-3' /> {t('gallery.title')}
                 </ToggleGroupItem>
               </ToggleGroup>
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                aria-haspopup='dialog'
+                onClick={() => useConversation.setState({ homeOpen: true })}
+              >
+                <Bot className='size-4' />
+                {t('agent.title')}
+              </Button>
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -244,6 +258,15 @@ export function StartView() {
           </div>
         </section>
       </main>
+
+      <Dialog open={agentOpen} onOpenChange={(homeOpen) => useConversation.setState({ homeOpen })}>
+        <DialogContent className='flex h-[min(720px,85vh)] min-h-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-lg'>
+          <DialogHeader className='shrink-0 border-b border-border/80 px-4 py-3'>
+            <DialogTitle className='text-sm'>{t('agent.title')}</DialogTitle>
+          </DialogHeader>
+          <AgentPanel home />
+        </DialogContent>
+      </Dialog>
 
       <AlertDialog
         open={projectToDelete !== null}

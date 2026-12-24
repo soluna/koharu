@@ -3,11 +3,20 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use koharu_pipeline::{Area, Event, Inpainter, Onto, PipelineConfig, RunId, Stage, Target};
-use koharu_scene::{Edit, PageId};
+use koharu_scene::{PageId, Session};
 use tauri::State;
 
 use super::Result;
 use crate::app::App;
+
+pub(crate) fn relayout_edit(
+    session: &mut Session,
+    page: PageId,
+) -> anyhow::Result<Option<(koharu_scene::Change, usize)>> {
+    let default_target = koharu_config::get::<PipelineConfig>()?.translator.target;
+    let ops = koharu_pipeline::relayout_page(&session.project(), page, &default_target)?;
+    super::translation::apply_ops(session, "relayout_page", ops)
+}
 
 /// Runs `stages` on `target`; each run's events go out as `pipeline`.
 #[tauri::command]
@@ -75,21 +84,10 @@ pub fn get_pipeline_events(app: State<'_, Arc<App>>) -> Vec<Event> {
 #[tauri::command]
 #[specta::specta]
 pub async fn relayout_page(app: State<'_, Arc<App>>, page: PageId) -> Result<usize> {
-    let app = Arc::clone(&app);
     Ok(
-        tokio::task::spawn_blocking(move || -> anyhow::Result<usize> {
-            let project = app.session()?.lock().project();
-            let default_target = koharu_config::get::<PipelineConfig>()?.translator.target;
-            let ops = koharu_pipeline::relayout_page(&project, page, &default_target)?;
-            let count = ops.len();
-            if !ops.is_empty() {
-                app.edit(Edit {
-                    label: "relayout_page".to_owned(),
-                    ops,
-                })?;
-            }
-            Ok(count)
+        super::scene::with_session(app.session()?, None, move |session| {
+            Ok(relayout_edit(session, page)?.map_or(0, |(_, count)| count))
         })
-        .await??,
+        .await?,
     )
 }

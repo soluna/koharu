@@ -86,3 +86,7 @@ x11rb = { workspace = true }
 block2 = { workspace = true }
 objc2 = { workspace = true }
 objc2-app-kit = { workspace = true }
+
+[dev-dependencies]
+rig-core = { workspace = true, features = ["test-utils"] }
+tempfile = { workspace = true }

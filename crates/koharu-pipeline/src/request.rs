@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use koharu_scene::{LayerId, PageId, Rect};
+use koharu_scene::{LayerId, PageId, Rect, Revision};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use strum::{Display, VariantArray};
@@ -17,6 +17,9 @@ pub struct Request {
     /// For this run only; the pipeline's own otherwise.
     #[serde(default)]
     pub config: Option<PipelineConfig>,
+    /// For this run only; the project must still have this revision.
+    #[serde(default)]
+    pub expected_revision: Option<Revision>,
 }
 
 /// What a run works on. It runs every stage it's given on everything it

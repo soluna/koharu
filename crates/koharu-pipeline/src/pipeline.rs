@@ -53,6 +53,12 @@ impl Pipeline {
         self.send(Command::Settle);
     }
 
+    /// The current default configuration, cloned for a run-specific override.
+    #[must_use]
+    pub fn config(&self) -> PipelineConfig {
+        self.0.config.read().clone()
+    }
+
     /// What every run tells the app from now on.
     #[must_use]
     pub fn events(&self) -> broadcast::Receiver<Event> {
@@ -64,7 +70,9 @@ impl Pipeline {
         let config = request
             .config
             .unwrap_or_else(|| self.0.config.read().clone());
-        let project = session.lock().project();
+        let session_guard = session.lock();
+        session_guard.check_revision(request.expected_revision.as_ref())?;
+        let project = session_guard.project();
         let plan = Plan::new(&project, &request.target, &request.stages)?;
         let id = RunId(self.0.next.fetch_add(1, Ordering::Relaxed));
         // Told before the scheduler can tell anything of the run.
@@ -72,8 +80,16 @@ impl Pipeline {
             run: id,
             steps: plan.pages() * request.stages.len(),
         });
-        let run = Run::new(id, session, project.id(), config, plan, &request.stages);
+        let run = Run::new(
+            id,
+            Arc::clone(&session),
+            project.id(),
+            config,
+            plan,
+            &request.stages,
+        );
         self.send(Command::Run(run));
+        drop(session_guard);
         Ok(id)
     }
 
@@ -154,6 +170,7 @@ mod tests {
             target: Target::Project,
             stages: BTreeSet::from([Stage::Detect]),
             config: None,
+            expected_revision: None,
         };
         let run = pipeline.run(session, request).expect("the run starts");
         let ended = Event::Ended {
@@ -179,5 +196,34 @@ mod tests {
             .expect_err("no such run");
         assert!(error.to_string().contains("999"), "{error}");
         assert!(asked.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn a_run_refuses_a_stale_expected_revision() -> anyhow::Result<()> {
+        let (_dir, session) = project()?;
+        let stale = session.lock().revision();
+        session.lock().apply(Edit {
+            label: "change".to_owned(),
+            ops: vec![serde_json::from_value(json!({
+                "op": "add_page", "index": 1, "size": {"width": 100, "height": 100},
+            }))?],
+        })?;
+        let pipeline = Pipeline::new(PipelineConfig::default());
+        let error = pipeline
+            .run(
+                session,
+                Request {
+                    target: Target::Project,
+                    stages: BTreeSet::from([Stage::Detect]),
+                    config: None,
+                    expected_revision: Some(stale),
+                },
+            )
+            .expect_err("the revision is stale");
+        assert!(
+            error.to_string().contains("project revision changed"),
+            "{error}"
+        );
+        Ok(())
     }
 }

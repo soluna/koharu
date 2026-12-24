@@ -1,11 +1,21 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createElement, StrictMode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import Providers from '@/app/providers'
-import { usePageStory, useProject } from '@/lib/queries'
+import { AgentPanel } from '@/components/editor/AgentPanel'
+import { useConversation } from '@/lib/agent'
+import { hear } from '@/lib/events'
+import { queryClient, thumbnailKey, usePageStory, useProject } from '@/lib/queries'
 import { useKoharuStore } from '@/lib/store'
-import { commands, events, type Change, type Page, type Preferences } from '@koharu/ipc/protocol'
+import {
+  commands,
+  events,
+  type Change,
+  type McpStatus,
+  type Page,
+  type Preferences,
+} from '@koharu/ipc/protocol'
 
 vi.mock('@tauri-apps/api/core', () => ({
   Channel: class {},
@@ -39,7 +49,9 @@ function desktop(open: () => string | null) {
 }
 
 beforeEach(() => {
+  useConversation.setState(useConversation.getInitialState())
   handlers.clear()
+  vi.spyOn(commands, 'getMcpStatus').mockResolvedValue({ state: 'starting' })
   for (const name of Object.keys(events) as (keyof typeof events)[]) {
     vi.spyOn(events, name).mockImplementation(async (handler: (payload: never) => void) => {
       handlers.set(name, [...(handlers.get(name) ?? []), handler as (payload: unknown) => void])
@@ -61,6 +73,88 @@ function ProjectProbe() {
 }
 
 describe('Tauri runtime', () => {
+  it('prefers a live MCP event over an older snapshot', async () => {
+    const snapshot = Promise.withResolvers<McpStatus>()
+    vi.mocked(commands.getMcpStatus).mockReturnValue(snapshot.promise)
+    const ready = hear(() => true)
+    await waitFor(() => expect(commands.getMcpStatus).toHaveBeenCalledOnce())
+    const running = { state: 'running', address: '127.0.0.1:7878' }
+    tell('mcpStatus', running)
+    snapshot.resolve({ state: 'starting' })
+    await ready
+    expect(useKoharuStore.getState().mcpStatus).toEqual(running)
+  })
+
+  it('still initializes and listens when the MCP snapshot fails', async () => {
+    vi.mocked(commands.getMcpStatus).mockRejectedValue(new Error('unavailable'))
+    await hear(() => true)
+    expect(useKoharuStore.getState().initialized).toBe(true)
+    const failed = { state: 'failed', error: 'address in use' }
+    tell('mcpStatus', failed)
+    expect(useKoharuStore.getState().mcpStatus).toEqual(failed)
+  })
+
+  it('follows the agent between home and the editor while clearing project data', async () => {
+    let open: string | null = null
+    desktop(() => open)
+    const view = render(createElement(Providers, null, createElement(ProjectProbe)))
+    await screen.findByText('Closed')
+    const chat = {
+      prompt: 'next',
+      running: 3,
+      turns: [{ id: '1', role: 'user' as const, text: 'create' }],
+    }
+    useConversation.setState({ ...chat, homeOpen: true })
+    useKoharuStore.setState({ reading: true, selectedLayers: ['layer'] })
+    queryClient.setQueryData([...thumbnailKey, 'a'], 'old')
+    open = 'Book'
+    act(() => tell('project', { name: open, keep_chat: true }))
+    await screen.findByText('Book')
+    expect(useKoharuStore.getState()).toMatchObject({
+      panel: 'agent',
+      reading: false,
+      selectedLayers: [],
+    })
+    expect(queryClient.getQueryData([...thumbnailKey, 'a'])).toBeUndefined()
+    expect(useConversation.getState()).toMatchObject({ ...chat, homeOpen: false })
+
+    useKoharuStore.getState().showPanel('story')
+    act(() => tell('project', { name: open, keep_chat: true }))
+    expect(useKoharuStore.getState().panel).toBe('story')
+    open = null
+    act(() => tell('project', { name: open, keep_chat: true }))
+    await screen.findByText('Closed')
+    expect(useConversation.getState()).toMatchObject({ ...chat, homeOpen: true })
+    view.unmount()
+  })
+
+  it('ignores late run ids and completions after an external project switch', async () => {
+    desktop(() => 'Book')
+    vi.mocked(commands.getPreferences).mockResolvedValue({
+      ...preferences,
+      agent: { model: 'local/test' },
+    })
+    const first = Promise.withResolvers<number>()
+    const run = vi
+      .spyOn(commands, 'runAgent')
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(2)
+    const view = render(createElement(Providers, null, createElement(AgentPanel)))
+    const input = await screen.findByRole('textbox')
+    fireEvent.change(input, { target: { value: 'first' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    act(() => tell('project', { name: 'Book', keep_chat: false }))
+    fireEvent.change(input, { target: { value: 'second' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(useConversation.getState().running).toBe(2))
+    await act(async () => first.resolve(1))
+    expect(useConversation.getState().running).toBe(2)
+    act(() => run.mock.calls[0][1].onmessage({ type: 'completed', answer: 'stale' }))
+    expect(useConversation.getState().running).toBe(2)
+    expect(useConversation.getState().turns).toHaveLength(2)
+    view.unmount()
+  })
+
   it('reads the project that was open before the interface loaded', async () => {
     desktop(() => 'Book')
     const view = render(createElement(Providers, null, createElement(ProjectProbe)))
@@ -113,7 +207,9 @@ describe('Tauri runtime', () => {
     expect(await screen.findByText('Closed')).toBeInTheDocument()
 
     open = 'Book'
-    act(() => tell('project', 'Book'))
+    useConversation.setState({ turns: [{ id: '1', role: 'user', text: 'draft' }] })
+    act(() => tell('project', { name: open, keep_chat: false }))
+    expect(useConversation.getState().turns).toEqual([])
 
     expect(await screen.findByText('Book')).toBeInTheDocument()
     view.unmount()

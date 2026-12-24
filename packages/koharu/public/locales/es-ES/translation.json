@@ -27,6 +27,7 @@
     "emptyDescription": "Pide al agente que inspeccione, traduzca, edite o procese este proyecto. Solo verá las imágenes de las páginas cuando sea necesario.",
     "emptyTitle": "¿Qué debería hacer Koharu?",
     "failed": "La solicitud del agente falló.",
+    "homeDescription": "Pide a Koharu que cree o abra un proyecto y explica en el mismo mensaje qué debe hacer después.",
     "loading": "Cargando el agente…",
     "message": "Enviar mensaje al agente de Koharu",
     "model": "Modelo",
@@ -425,6 +426,12 @@
     "translationLabel": "Traducción de {{name}}",
     "unlock": "Desbloquear {{name}}",
     "unlocked": "Desbloqueada"
+  },
+  "mcp": {
+    "failed": "Servidor MCP no disponible: {{error}}",
+    "label": "MCP",
+    "running": "Servidor MCP ejecutándose en {{address}}",
+    "starting": "El servidor MCP se está iniciando"
   },
   "menu": {
     "about": "Acerca de",

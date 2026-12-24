@@ -1,6 +1,13 @@
 'use client'
 
-import { commands, events, type Change, type Loading, type PageId } from '@koharu/ipc/protocol'
+import {
+  commands,
+  events,
+  type Change,
+  type Loading,
+  type PageId,
+  type ProjectEvent,
+} from '@koharu/ipc/protocol'
 import { toast } from '@koharu/ui/components/toast'
 
 import { useConversation } from './agent'
@@ -10,6 +17,7 @@ import {
   pageKey,
   pagesKey,
   projectKey,
+  projectsKey,
   queryClient,
   refresh,
   showError,
@@ -21,6 +29,7 @@ import { altLabel } from './shortcuts'
 import {
   receiveCanvasSelection,
   receiveDownload,
+  receiveMcpStatus,
   receivePickedColor,
   receivePipeline,
   receiveRuns,
@@ -39,9 +48,15 @@ export function hear(active: () => boolean): Promise<void> {
       if (active()) receive(payload)
     })
 
+  let receivedStatus = false
   return Promise.all([
+    listen(events.mcpStatus, (status) => {
+      receivedStatus = true
+      receiveMcpStatus(status)
+    }),
     listen(events.change, receiveChange),
     listen(events.project, receiveProject),
+    listen(events.projects, () => void refresh(projectsKey).catch(() => undefined)),
     listen(events.page, receivePage),
     listen(events.selection, receiveCanvasSelection),
     listen(events.camera, (camera) => useKoharuStore.setState({ camera })),
@@ -65,8 +80,11 @@ export function hear(active: () => boolean): Promise<void> {
     listen(events.chapter, receiveChapter),
   ])
     .then(() => commands.getPipelineEvents())
-    .then((runs) => {
+    .then(async (runs) => {
       if (active()) receiveRuns(runs)
+      // A lifecycle event can overtake the snapshot while the command is in flight.
+      const status = await commands.getMcpStatus().catch(() => undefined)
+      if (active() && !receivedStatus && status) receiveMcpStatus(status)
     })
 }
 
@@ -76,23 +94,28 @@ function receiveChapter(loading: Loading): void {
   if (loading.error) showError(i18n.t('reader.loadFailed'), loading.error)
 }
 
-/** Another project opened, or the open one closed: its selection and its conversation start empty,
- * and no thumbnail is kept, since its pages' revisions aren't. A project told again, after changes
- * the interface missed, is read again, its thumbnails and the texts Story and Find list too, and its pages'
- * selection starts again from the page shown, as those changes may have taken selected pages away. */
-function receiveProject(name: string | null): void {
+/** Only the built-in agent carries its conversation between projects. A missed-event
+ * refresh of the same project also keeps the chat, without switching the user's tab. */
+function receiveProject({ name, keep_chat }: ProjectEvent): void {
   const previous = queryClient.getQueryData<ProjectView | null>(projectKey)
   const store = useKoharuStore.getState()
   store.selectPages([])
-  if (previous?.name !== name) {
+  if (!keep_chat) useConversation.setState(useConversation.getInitialState())
+  if (!keep_chat || (previous?.name ?? null) !== name) {
+    if (keep_chat) {
+      store.setReading(false)
+      if (name !== null) store.showPanel('agent')
+      useConversation.setState({ homeOpen: name === null })
+    }
     store.selectLayers([])
-    useConversation.setState(useConversation.getInitialState())
     // A chapter loads only into the project that's open.
     useKoharuStore.setState({ loading: null })
     queryClient.removeQueries({ queryKey: thumbnailKey })
     queryClient.removeQueries({ queryKey: ['project-translation-profile'] })
   }
   if (name === null) {
+    void queryClient.cancelQueries({ queryKey: projectKey })
+    void queryClient.cancelQueries({ queryKey: pageKey })
     queryClient.setQueryData(projectKey, null)
     queryClient.setQueryData(pageKey, null)
   } else {

@@ -9,6 +9,7 @@ import type {
   Grid,
   LayerId,
   Loading,
+  McpStatus,
   PageId,
   PipelineEvent,
   RunId,
@@ -73,6 +74,7 @@ interface KoharuStore {
   initialized: boolean
   jobs: Record<string, Job>
   downloads: Record<string, Transfer>
+  mcpStatus: McpStatus
   /** None while the canvas element is new, until the native canvas places the page in it. */
   camera: Camera | null
   /** Where the canvas's selection lies on the page as it's laid out, a point text's lines
@@ -161,6 +163,7 @@ export const useKoharuStore = create<KoharuStore>()(
       initialized: false,
       jobs: {},
       downloads: {},
+      mcpStatus: { state: 'starting' },
       camera: null,
       selectionBounds: null,
       fitScale: null,
@@ -321,6 +324,10 @@ export function receiveDownload(download: Transfer): void {
     else downloads[String(download.id)] = download
     return { downloads }
   })
+}
+
+export function receiveMcpStatus(mcpStatus: McpStatus): void {
+  useKoharuStore.setState({ mcpStatus })
 }
 
 /** A selection the canvas made. */

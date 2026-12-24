@@ -2,17 +2,17 @@
 
 Koharu's agent and the tools it works with.
 
-The tools work on one open project, over the scene's queries and edits, the
-pipeline's runs, and the renderer. The agent in the app uses them, and an MCP
-server offers the same tools to agents in other programs. Where it follows an
-established product, it cites it; the links are under [Sources](#sources).
+The nine shared tools work on one open project through scene queries and edits,
+pipeline runs and the renderer. The desktop app adds project lifecycle, import,
+export and fork-specific translation tools for both the built-in Agent and MCP.
+References to established products are under [Sources](#sources).
 
 ## Goal
 
 An agent changes a project the way the user does, through the same edits and
-runs, so its work is undoable and shows as it happens. The agent in the app and
-one in another program have the same tools, so neither can do what the other
-can't. The scene and the pipeline know nothing of tools.
+runs. Scene edits appear in the editor and participate in undo history.
+Both entry points can start with the project library and no open project.
+The scene and the pipeline know nothing of tools.
 
 ## 1. Tools
 
@@ -53,23 +53,52 @@ can't. The scene and the pipeline know nothing of tools.
   it, as the canvas shows it to the user.
 - **Errors reach the model word for word**, because the message is what lets it
   correct itself.
-- **No project, no call.** A tool finds the open project when it runs, not when
-  it's made, so the tools can be listed with none open, and a call then fails
-  with "no project is open".
+- **Project tools require an open project.** A project tool finds the open
+  project when it runs, not when it's made, so the tools can be listed with none
+  open, and a call then fails with "no project is open". Desktop lifecycle
+  tools remain available so either agent can create or open one.
 - **A long run** is started by `run`, which answers at once, so the model can
   do something else meanwhile, and followed by `wait`, which waits up to 30
   seconds, as Codex's command tool waits for a running command before it
   answers [Codex unified exec].
 - **The app adds its own tools.** The agent and the MCP server call the tool
-  set they're given: these, and the app's tools on what the app owns, such as
-  its import and export. An app tool finds the open project as these do, and
-  makes its schema with the same inlining.
+  set they're given. The desktop app registers its tools once for both.
+  A project tool finds the open
+  project as these do, and makes its schema with the same inlining.
 
-## 2. Runs
+## 2. Desktop tools
+
+The desktop toolset adds operations owned by `koharu-desktop`:
+
+| Tool | Does |
+|---|---|
+| `list_projects` | lists projects in the Koharu library |
+| `create_project` | creates and opens a project |
+| `open_project` | closes the current project and opens a library project |
+| `get_open_project` | reports the current project name, path, revision, and page progress |
+| `close_project` | closes the current project and stops its pipeline |
+| `delete_project` | deletes a project after `confirm: true` |
+| `import` | imports local images, archives, PDFs, or folders |
+| `export` | writes project pages to local image, PSD, CBZ, or PDF output |
+| `get_translation_profile` | reads the project's translation sidecar |
+| `save_translation_profile` | atomically saves the project's translation sidecar |
+| `discover_glossary_candidates` | finds glossary candidates in source text |
+| `preview_glossary_apply` | previews glossary replacements |
+| `apply_glossary` | commits glossary replacements as one edit |
+| `normalize_chinese_punctuation` | normalizes punctuation on one page or every page |
+| `relayout_page` | repositions writable translated blocks on one page |
+| `get_mcp_status` | reports MCP startup, running address, or startup error |
+
+Both entry points use the same desktop toolset. Each call resolves its project
+through the run's `ToolContext`. The built-in Agent can create a project, import
+pages and inspect them in one request. Its chat lives on the app so it can
+follow the Agent between projects. Manual and external switches reset it.
+
+## 3. Runs
 
 | Part | Model | Cite |
 |---|---|---|
-| request | the system prompt, Koharu's own and not a setting, since it describes Koharu's tools and project document, then the project's outline as a document ahead of the history, kept out of it, so the model sees only the project's latest state | |
+| request | the system prompt, Koharu's own and not a setting, since it describes Koharu's tools and project document, then the open project’s outline, when available, as a document ahead of the history, kept out of it, so the model sees only the project's latest state | |
 | turns | as many model calls as the request takes: a run ends when the model answers without a tool call, or is stopped | |
 | arguments | every call is held to its tool's schema before it runs, and a call that doesn't fit is skipped with the reason, since a local model has no grammar holding it to the schema | |
 | corrections | a call whose arguments aren't a JSON object goes back to the model with what's wrong, and the third turn in a row with one fails the run; a call to a tool that isn't there goes back with the tools' names, and a run's third fails it | |
@@ -78,16 +107,25 @@ can't. The scene and the pipeline know nothing of tools.
 | stopping | dropping a run stops it; an edit already applying finishes whole | |
 | after | the conversation keeps the run's messages, so the next request continues it | |
 
-## 3. MCP
+`edit`, `import`, glossary mutations, punctuation normalization, relayout, and
+`run` accept an optional `expected_revision`. Koharu checks it while holding the
+scene session lock and refuses a stale operation without writing. For a run,
+this applies to queueing. Profile saves can guard the scene revision while the
+sidecar itself has no revision. `run` also
+accepts a strict typed `overrides` object for one run. It can set stage models,
+detector flags, an inpainter prompt, and translator options without changing
+saved defaults or exposing provider credentials.
+
+## 4. MCP
 
 | Part | Model | Cite |
 |---|---|---|
 | transport | Streamable HTTP at `/mcp`, on this machine only | MCP's Streamable HTTP transport [MCP transports] |
 | browsers | a request with an `Origin` is refused, since a browser sends one and an MCP client doesn't | MCP asks a server to validate `Origin` and a local one to bind to localhost only [MCP transports] |
-| calls | checked against the tool's schema before they run, and run through the same tools as the app's agent on whichever project is open | |
+| calls | checked against the tool's schema before they run, and run through the desktop MCP toolset on whichever project is open | |
 | answers | text and JSON as text, `view` as an image | |
 
-## 4. Settings
+## 5. Settings
 
 | `[agent]` | Default | Does |
 |---|---|---|

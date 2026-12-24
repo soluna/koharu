@@ -803,6 +803,12 @@ export type Mask = {
 
 export type MaskMode = 'add' | 'subtract' | 'intersect'
 
+/**  The desktop MCP server's lifecycle, available to the interface and Agent. */
+export type McpStatus =
+  | { state: 'starting' }
+  | { state: 'running'; address: string }
+  | { state: 'failed'; error: string }
+
 /**  A device's memory, in bytes. */
 export type Memory = {
   free: number
@@ -1206,6 +1212,12 @@ export type ProjectAnswer = {
   version: string
   pages: PageSummary[]
   meta: Meta
+}
+
+/**  Only project changes initiated by the in-app agent carry its conversation. */
+export type ProjectEvent = {
+  name: string | null
+  keep_chat: boolean
 }
 
 /**  A project, stored once when it is created. */
@@ -1833,13 +1845,15 @@ export const commands = {
     runner('normalize_chinese_punctuation', (options) =>
       invoke<number>('normalize_chinese_punctuation', { page }, options),
     ),
-  /** Runs `prompt` on the open project, in its conversation, in place of the run going, and answers the run's id at once; `on_event` hears the run's events and how it ended. The model connects inside the run, so closing the project stops a connection as it stops a run. */
+  /** Start a new run, replacing the current one. It may open its first project. */
   runAgent: (prompt: string, onEvent: Channel<AgentEvent>) =>
     runner('run_agent', (options) => invoke<number>('run_agent', { prompt, onEvent }, options)),
   stopAgent: (run: number) =>
     runner('stop_agent', (options) => invoke<null>('stop_agent', { run }, options)),
-  /** Starts the open project's conversation over, as a chat app's new chat does: the run going stops, and the next run begins a new conversation. */
   resetAgent: () => runner('reset_agent', (options) => invoke<null>('reset_agent', {}, options)),
+  /** Returns the desktop MCP server's current lifecycle state. */
+  getMcpStatus: () =>
+    runner('get_mcp_status', (options) => invoke<McpStatus>('get_mcp_status', {}, options)),
   getPreferences: () =>
     runner('get_preferences', (options) => invoke<Preferences>('get_preferences', {}, options)),
   /** Saves every section, removes secrets for deleted endpoints, hands each section to its owner, and answers them as the file holds them now. */
@@ -2005,8 +2019,10 @@ export const commands = {
 export const events = {
   change: (handler: (payload: Change) => void): Promise<UnlistenFn> =>
     listen<Change>('change', (event) => handler(event.payload)),
-  project: (handler: (payload: string | null) => void): Promise<UnlistenFn> =>
-    listen<string | null>('project', (event) => handler(event.payload)),
+  project: (handler: (payload: ProjectEvent) => void): Promise<UnlistenFn> =>
+    listen<ProjectEvent>('project', (event) => handler(event.payload)),
+  projects: (handler: (payload: null) => void): Promise<UnlistenFn> =>
+    listen<null>('projects', (event) => handler(event.payload)),
   page: (handler: (payload: PageId | null) => void): Promise<UnlistenFn> =>
     listen<PageId | null>('page', (event) => handler(event.payload)),
   selection: (handler: (payload: LayerId[]) => void): Promise<UnlistenFn> =>
@@ -2035,4 +2051,6 @@ export const events = {
     listen<Transfer>('download', (event) => handler(event.payload)),
   chapter: (handler: (payload: Loading) => void): Promise<UnlistenFn> =>
     listen<Loading>('chapter', (event) => handler(event.payload)),
+  mcpStatus: (handler: (payload: McpStatus) => void): Promise<UnlistenFn> =>
+    listen<McpStatus>('mcp_status', (event) => handler(event.payload)),
 }

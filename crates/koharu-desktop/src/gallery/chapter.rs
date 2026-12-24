@@ -70,23 +70,19 @@ pub async fn read(
         Some(chapter.pages.await?)
     };
     let opening = Arc::clone(app);
-    let opened = name.clone();
-    tokio::task::spawn_blocking(move || {
-        let session = if existing {
-            opening.library.open(&opened)?
-        } else {
-            opening.library.create(&opened)?
-        };
-        opening.open(opened, session)
-    })
-    .await??;
+    let opened =
+        tokio::task::spawn_blocking(move || opening.lifecycle(None)?.open(&name, !existing))
+            .await??;
     let Some(pages) = pages else {
         return Ok(reading);
     };
     let total = u32::try_from(pages.len())?;
     tracing::info!(pages = total, "read chapter");
     let mut current = app.project.lock();
-    if let Some(project) = current.as_mut().filter(|project| project.name == name) {
+    if let Some(project) = current
+        .as_mut()
+        .filter(|project| Arc::ptr_eq(&project.session, &opened))
+    {
         let placing = Placing::new(Arc::clone(&project.session), reading.direction);
         let telling = Arc::clone(app);
         let tell = move |loaded, error| {
@@ -219,6 +215,7 @@ impl Placing {
 fn place(session: &Mutex<Session>, bytes: Vec<u8>, previous: Option<PageId>) -> Result<PageId> {
     let hash = Hash::of(&bytes);
     let mut session = session.lock();
+    session.check_revision(None)?;
     let project = session.project();
     if let Some(page) = project.pages().find(|page| {
         page.background

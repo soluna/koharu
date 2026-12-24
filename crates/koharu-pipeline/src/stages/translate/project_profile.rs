@@ -9,10 +9,12 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use atomicwrites::{AtomicFile, OverwriteBehavior};
+use parking_lot::Mutex;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum TranslationStyle {
     #[default]
@@ -22,7 +24,7 @@ pub enum TranslationStyle {
     LightNovel,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum HonorificsPolicy {
     #[default]
@@ -31,7 +33,7 @@ pub enum HonorificsPolicy {
     Localize,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum SfxPolicy {
     #[default]
@@ -40,7 +42,7 @@ pub enum SfxPolicy {
     Annotate,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum GlossaryCategory {
     Character,
@@ -52,8 +54,8 @@ pub enum GlossaryCategory {
     Other,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(default)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
 pub struct ChinesePunctuationConfig {
     pub enabled: bool,
     pub strip_trailing_period: bool,
@@ -74,8 +76,8 @@ impl Default for ChinesePunctuationConfig {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
 pub struct GlossaryEntry {
     pub id: String,
     pub source: String,
@@ -85,8 +87,8 @@ pub struct GlossaryEntry {
     pub aliases: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
 pub struct ProjectTranslationProfile {
     pub style: TranslationStyle,
     pub honorifics: HonorificsPolicy,
@@ -103,9 +105,15 @@ pub fn sidecar_path(project_path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Serializes profile reads and writes within one Koharu process. Atomic
+/// replacement protects readers from partial files, while this lock keeps a
+/// concurrent Agent call from reading an older profile during a write.
+static PROFILE_IO: Mutex<()> = Mutex::new(());
+
 /// Loads the sidecar translation profile, returning [`Default::default`] when
 /// no sidecar file exists yet.
 pub fn load_project_profile(project_path: &Path) -> Result<ProjectTranslationProfile> {
+    let _io = PROFILE_IO.lock();
     let path = sidecar_path(project_path);
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -124,6 +132,7 @@ pub fn save_project_profile(
     project_path: &Path,
     profile: &ProjectTranslationProfile,
 ) -> Result<()> {
+    let _io = PROFILE_IO.lock();
     let path = sidecar_path(project_path);
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -197,6 +206,24 @@ mod tests {
         save_project_profile(&project_path, &profile)?;
         assert!(sidecar_path(&project_path).exists());
         assert_eq!(load_project_profile(&project_path)?, profile);
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_profile_fails_closed() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let project_path = dir.path().join("chapter.khr");
+        std::fs::write(sidecar_path(&project_path), b"{ malformed")?;
+        assert!(load_project_profile(&project_path).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_profile_fields_fail_closed() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let project_path = dir.path().join("chapter.khr");
+        std::fs::write(sidecar_path(&project_path), br#"{"future": true}"#)?;
+        assert!(load_project_profile(&project_path).is_err());
         Ok(())
     }
 }

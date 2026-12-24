@@ -11,7 +11,7 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use futures::StreamExt as _;
-use koharu_agent::{Agent, McpServer, Tools};
+use koharu_agent::McpServer;
 use koharu_canvas::{Canvas, Effect, Facing, Side, Snapshot};
 use koharu_pipeline::{Area, Onto, Pipeline, PipelineConfig, Request, RunId, Stage, Target};
 use koharu_renderer::Renderer;
@@ -39,7 +39,9 @@ pub struct App {
     pub pipeline: Pipeline,
     pub screen: Screen,
     pub project: Mutex<Option<Project>>,
-    /// Held while it opens what the system asked, one request at a time.
+    pub(crate) chat: Mutex<agent::Chat>,
+    mcp_status: Mutex<events::McpStatus>,
+    /// Serializes library operations and project transitions from all entry points.
     opening: Mutex<()>,
     /// Set once the window's app starts, before anything is told.
     handle: OnceLock<AppHandle<CefRuntime>>,
@@ -49,6 +51,63 @@ pub struct App {
     /// copied it, and that text goes with the handle unless a clipboard
     /// manager takes it.
     clipboard: Mutex<Option<arboard::Clipboard>>,
+}
+
+/// Keep project changes serialized through the result snapshot, including
+/// the handoff to the UI thread and release of the previous file lock.
+pub(crate) struct Lifecycle<'a> {
+    pub app: &'a Arc<App>,
+    keep_chat: bool,
+    _guard: parking_lot::MutexGuard<'a, ()>,
+}
+
+impl Lifecycle<'_> {
+    pub fn open(&self, name: &str, create: bool) -> Result<Arc<Mutex<Session>>> {
+        let app = self.app;
+        let session = if create {
+            app.library.create(name)?
+        } else {
+            let path = app.library.path(name)?;
+            if let Ok(session) = app.session()
+                && session.lock().path() == path
+            {
+                return Ok(session);
+            }
+            app.library.load(&path)?
+        };
+        app.install(name.to_owned(), session, self.keep_chat)
+    }
+
+    pub fn close(&self) {
+        let app = self.app;
+        if app.detach() {
+            if !self.keep_chat {
+                *app.chat.lock() = agent::Chat::default();
+            }
+            app.emit(
+                events::PROJECT,
+                events::ProjectEvent {
+                    name: None,
+                    keep_chat: self.keep_chat,
+                },
+            );
+            app.emit(events::PAGE, None);
+        }
+    }
+
+    pub fn delete(&self, name: &str) -> Result<()> {
+        let app = self.app;
+        let path = app.library.path(name)?;
+        if app
+            .session()
+            .is_ok_and(|session| session.lock().path() == path)
+        {
+            self.close();
+        }
+        app.library.delete(name)?;
+        app.emit(events::PROJECTS, ());
+        Ok(())
+    }
 }
 
 /// The page facing the shown one in a two-page spread, and its side.
@@ -71,10 +130,6 @@ pub struct Project {
     pub page: Option<PageId>,
     /// The page facing it, while the reader shows a two-page spread.
     pub facing: Option<FacingPage>,
-    /// The conversation with the agent, on the model it was made with.
-    pub conversation: Option<(String, Arc<tokio::sync::Mutex<Agent>>)>,
-    /// The agent's run going on, numbered, which closing aborts.
-    pub run: Option<(u64, AbortOnDropHandle<()>)>,
     /// An extension's chapter loading into it, which closing stops.
     pub loading: Option<AbortOnDropHandle<()>>,
     /// Shows and tells the session's changes.
@@ -89,6 +144,8 @@ impl App {
             screen: Screen::default(),
             pipeline,
             project: Mutex::new(None),
+            chat: Mutex::default(),
+            mcp_status: Mutex::new(events::McpStatus::Starting),
             opening: Mutex::new(()),
             handle: OnceLock::new(),
             mcp: OnceLock::new(),
@@ -120,6 +177,7 @@ impl App {
     /// starts the runtime, and starts serving MCP.
     pub fn start(self: &Arc<Self>, handle: AppHandle<CefRuntime>) {
         let _ = self.handle.set(handle);
+        self.set_mcp_status(events::McpStatus::Starting);
         let app = Arc::clone(self);
         let mut runs = self.pipeline.events();
         tauri::async_runtime::spawn(async move {
@@ -149,19 +207,24 @@ impl App {
         });
         let app = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
-            // The `serve` example's port, fixed so a client's configuration
-            // stays valid from one launch to the next.
-            match McpServer::start(7878, agent::toolset()).await {
-                Ok(server) => {
-                    let server = app.mcp.get_or_init(|| server);
-                    let project = app.project.lock();
-                    server.open(project.as_ref().map(|project| app.tools(project)));
-                }
-                Err(error) => {
-                    tracing::warn!("couldn't serve MCP on port 7878: {error:#}");
-                }
-            }
+            app.start_mcp(7878).await;
         });
+    }
+
+    async fn start_mcp(self: &Arc<Self>, port: u16) {
+        let context = agent::context(self, None);
+        match McpServer::start(port, agent::toolset(), context).await {
+            Ok(server) => {
+                let address = server.address().to_string();
+                let _ = self.mcp.set(server);
+                self.set_mcp_status(events::McpStatus::Running { address });
+            }
+            Err(error) => {
+                let error = format!("127.0.0.1:{port} — {error:#}");
+                tracing::warn!("couldn't serve MCP at {error}");
+                self.set_mcp_status(events::McpStatus::Failed { error });
+            }
+        }
     }
 
     /// Tells the interface `payload`, once it can be told.
@@ -169,6 +232,16 @@ impl App {
         if let Some(handle) = self.handle.get() {
             event.tell(handle, payload);
         }
+    }
+
+    /// The desktop MCP server's current lifecycle state.
+    pub fn mcp_status(&self) -> events::McpStatus {
+        self.mcp_status.lock().clone()
+    }
+
+    fn set_mcp_status(&self, status: events::McpStatus) {
+        *self.mcp_status.lock() = status.clone();
+        self.emit(events::MCP_STATUS, status);
     }
 
     /// Opens `files`, which the system asked Koharu to open with a
@@ -199,15 +272,15 @@ impl App {
                         .as_ref()
                         .is_some_and(|project| project.session.lock().path() == path)
                 {
-                    app.open(stem(path), app.library.load(path)?)?;
+                    app.install(stem(path), app.library.load(path)?, false)?;
                 }
                 if let Some(first) = pages.first() {
                     if app.project.lock().is_none() {
                         let name = stem(first);
                         let session = app.library.open_or_create(&name)?;
-                        app.open(name, session)?;
+                        app.install(name, session, false)?;
                     }
-                    import::from_paths(&app, pages)?;
+                    import::from_paths(app.session()?.as_ref(), pages)?;
                 }
                 Ok(())
             };
@@ -230,54 +303,67 @@ impl App {
         }
     }
 
-    /// Opens `session` in place of the open project, at its first page.
-    pub fn open(self: &Arc<Self>, name: String, session: Session) -> Result<()> {
-        self.close();
-        let page = session.project().pages().next().map(|page| page.id);
-        let relay = self.relay(session.subscribe());
-        let session = Arc::new(Mutex::new(session));
-        self.screen.set_canvas(Some(Canvas::new(
-            Arc::clone(&session),
-            self.renderer.clone(),
-        )));
-        {
-            let mut project = self.project.lock();
-            let opened = project.insert(Project {
-                name: name.clone(),
-                session,
-                page,
-                facing: None,
-                conversation: None,
-                run: None,
-                loading: None,
-                _relay: relay,
-            });
-            if let Some(server) = self.mcp.get() {
-                server.open(Some(self.tools(opened)));
-            }
+    /// A queued tool must still belong to the current run when its turn arrives.
+    pub(crate) fn lifecycle(self: &Arc<Self>, run: Option<u64>) -> Result<Lifecycle<'_>> {
+        let guard = self.opening.lock();
+        if let Some(id) = run {
+            anyhow::ensure!(self.chat.lock().running(id), "agent run stopped");
         }
-        self.emit(events::PROJECT, Some(name));
-        self.emit(events::PAGE, page);
-        self.refresh()
+        Ok(Lifecycle {
+            app: self,
+            keep_chat: run.is_some(),
+            _guard: guard,
+        })
     }
 
-    /// Closes the open project, if one is, and stops what runs on it, so
-    /// nothing writes to a closed session.
-    pub fn close(&self) {
-        let project = {
-            let mut project = self.project.lock();
-            if let Some(server) = self.mcp.get() {
-                server.open(None);
-            }
-            project.take()
-        };
-        self.pipeline.stop();
-        self.screen.set_canvas(None);
-        if let Some(project) = project {
-            self.pipeline.close(project.session.lock().id());
-            self.emit(events::PROJECT, None);
-            self.emit(events::PAGE, None);
+    /// Called with the lifecycle lock held. Publish one transition even on a switch.
+    fn install(
+        self: &Arc<Self>,
+        name: String,
+        session: Session,
+        keep_chat: bool,
+    ) -> Result<Arc<Mutex<Session>>> {
+        self.detach();
+        if !keep_chat {
+            *self.chat.lock() = agent::Chat::default();
         }
+        let page = session.project().pages().next().map(|page| page.id);
+        let session = Arc::new(Mutex::new(session));
+        let relay = self.relay(session.lock().subscribe(), Arc::downgrade(&session));
+        if page.is_some() {
+            self.screen
+                .set_canvas(Canvas::new(Arc::clone(&session), self.renderer.clone()));
+        }
+        *self.project.lock() = Some(Project {
+            name: name.clone(),
+            session: Arc::clone(&session),
+            page,
+            facing: None,
+            loading: None,
+            _relay: relay,
+        });
+        self.emit(
+            events::PROJECT,
+            events::ProjectEvent {
+                name: Some(name),
+                keep_chat,
+            },
+        );
+        self.emit(events::PAGE, page);
+        self.refresh()?;
+        Ok(session)
+    }
+
+    fn detach(&self) -> bool {
+        let Some(project) = self.project.lock().take() else {
+            return false;
+        };
+        self.screen.detach_canvas();
+        let mut session = project.session.lock();
+        session.close();
+        self.pipeline.stop();
+        self.pipeline.close(session.id());
+        true
     }
 
     /// The open project's session.
@@ -287,15 +373,6 @@ impl App {
             .as_ref()
             .map(|project| Arc::clone(&project.session))
             .context("no project is open")
-    }
-
-    /// The agent's tools on `project`.
-    pub fn tools(&self, project: &Project) -> Tools {
-        Tools::new(
-            Arc::clone(&project.session),
-            self.pipeline.clone(),
-            self.renderer.clone(),
-        )
     }
 
     /// Runs `stages` on `target` in the open project, with `config` in the
@@ -313,6 +390,7 @@ impl App {
                 target,
                 stages,
                 config,
+                expected_revision: None,
             },
         )?)
     }
@@ -349,7 +427,11 @@ impl App {
     /// once. The shown page settles before the interface hears of a change,
     /// as it reads the shown page again for one: a page the change removed
     /// would otherwise be the one it asks for.
-    fn relay(self: &Arc<Self>, mut changes: Receiver<Change>) -> AbortOnDropHandle<()> {
+    fn relay(
+        self: &Arc<Self>,
+        mut changes: Receiver<Change>,
+        owner: std::sync::Weak<Mutex<Session>>,
+    ) -> AbortOnDropHandle<()> {
         let app = Arc::clone(self);
         AbortOnDropHandle::new(tokio::spawn(async move {
             loop {
@@ -372,7 +454,15 @@ impl App {
                     }
                 }
                 let showing = Arc::clone(&app);
+                let owner = owner.clone();
                 let shown = tokio::task::spawn_blocking(move || {
+                    let _guard = showing.opening.lock();
+                    if !showing
+                        .session()
+                        .is_ok_and(|s| owner.ptr_eq(&Arc::downgrade(&s)))
+                    {
+                        return Ok(());
+                    }
                     let shown = showing.settle();
                     // The canvas draws again only for changes it may show:
                     // lost ones, one taking a page away, which may be one it
@@ -396,7 +486,13 @@ impl App {
                             .lock()
                             .as_ref()
                             .map(|open| open.name.clone());
-                        showing.emit(events::PROJECT, name);
+                        showing.emit(
+                            events::PROJECT,
+                            events::ProjectEvent {
+                                name,
+                                keep_chat: true,
+                            },
+                        );
                     }
                     for change in told {
                         showing.emit(events::CHANGE, change);
@@ -469,7 +565,7 @@ impl App {
             }
             None => self
                 .screen
-                .set_canvas(Some(Canvas::new(session, self.renderer.clone()))),
+                .set_canvas(Canvas::new(session, self.renderer.clone())),
         }
         Ok(())
     }
@@ -567,4 +663,32 @@ fn draw(
 ) -> Result<Snapshot> {
     let frame = renderer.render_project(session, &project, page)?;
     Snapshot::new(frame, session, project).context("the page is gone")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn mcp_reports_a_busy_port_and_the_bound_endpoint() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let app = Arc::new(App::new(
+            Library::new(dir.path().to_owned())?,
+            Renderer::new(),
+            Pipeline::new(Default::default()),
+        ));
+        let busy = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+        let address = busy.local_addr()?;
+        app.start_mcp(address.port()).await;
+        let events::McpStatus::Failed { error } = app.mcp_status() else {
+            anyhow::bail!("port conflict went unreported")
+        };
+        assert!(error.contains(&address.to_string()));
+        app.start_mcp(0).await;
+        let events::McpStatus::Running { address } = app.mcp_status() else {
+            anyhow::bail!("listener failed")
+        };
+        tokio::net::TcpStream::connect(address).await?;
+        Ok(())
+    }
 }

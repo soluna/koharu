@@ -27,6 +27,7 @@
     "emptyDescription": "Bạn có thể nhờ trợ lý kiểm tra, dịch, chỉnh sửa hoặc xử lý dự án. Trợ lý chỉ xem ảnh trang truyện khi cần.",
     "emptyTitle": "Bạn muốn Koharu làm gì?",
     "failed": "Trợ lý chưa thực hiện được yêu cầu.",
+    "homeDescription": "Yêu cầu Koharu tạo hoặc mở dự án và cho biết việc cần làm tiếp theo trong cùng một tin nhắn.",
     "loading": "Đang tải trợ lý…",
     "message": "Nhắn cho trợ lý Koharu",
     "model": "Mô hình",
@@ -425,6 +426,12 @@
     "translationLabel": "Bản dịch của {{name}}",
     "unlock": "Mở khóa {{name}}",
     "unlocked": "Đã mở khóa"
+  },
+  "mcp": {
+    "failed": "Không thể sử dụng máy chủ MCP: {{error}}",
+    "label": "MCP",
+    "running": "Máy chủ MCP đang chạy tại {{address}}",
+    "starting": "Đang khởi động máy chủ MCP"
   },
   "menu": {
     "about": "Giới thiệu",

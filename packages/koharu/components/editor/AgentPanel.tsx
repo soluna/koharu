@@ -30,7 +30,7 @@ import { cn } from '@koharu/ui/lib/utils'
 /** The in-app agent's conversation about the open project, as Claude Desktop and Codex lay a chat
  * out: the user's messages in bubbles, the agent's replies as plain text with its thinking and
  * tool calls folded beside them, and a composer holding the model, its reasoning, and New chat. */
-export function AgentPanel() {
+export function AgentPanel({ home = false }: { home?: boolean }) {
   const { t } = useTranslation()
   const { turns, prompt, running } = useConversation()
   const shown = useKoharuStore((state) => state.panel === 'agent')
@@ -46,7 +46,7 @@ export function AgentPanel() {
   const reset = useMutation({
     mutationFn: () => commands.resetAgent(),
     onSettled: () => {
-      useConversation.setState({ turns: [] })
+      if (useConversation.getState().turns === turns) useConversation.setState({ turns: [] })
       following.current = true
     },
   })
@@ -90,7 +90,7 @@ export function AgentPanel() {
               turn.role === 'user' ? (
                 <div
                   key={turn.id}
-                  className='ml-auto max-w-[85%] rounded-2xl bg-muted px-3 py-2 text-xs leading-5 whitespace-pre-wrap select-text'
+                  className='ml-auto max-w-[85%] min-w-0 rounded-2xl bg-muted px-3 py-2 text-xs leading-5 wrap-anywhere whitespace-pre-wrap select-text'
                 >
                   {turn.text}
                 </div>
@@ -105,7 +105,7 @@ export function AgentPanel() {
               <Bot className='mx-auto size-6 text-primary' />
               <h3 className='mt-3 text-sm font-semibold'>{t('agent.emptyTitle')}</h3>
               <p className='mx-auto mt-1.5 max-w-60 text-[11px] leading-4 text-muted-foreground'>
-                {t('agent.emptyDescription')}
+                {t(home ? 'agent.homeDescription' : 'agent.emptyDescription')}
               </p>
             </div>
           </div>
@@ -118,7 +118,7 @@ export function AgentPanel() {
             id='agent-message'
             value={prompt}
             aria-label={t('agent.message')}
-            placeholder={t('agent.placeholder')}
+            placeholder={t(home ? 'agent.message' : 'agent.placeholder')}
             className='max-h-40 min-h-10 resize-none border-0 bg-transparent px-1 py-0.5 text-xs leading-5 shadow-none focus-visible:ring-0 dark:bg-transparent'
             onChange={(event) => useConversation.setState({ prompt: event.target.value })}
             onKeyDown={(event) => {
@@ -256,16 +256,19 @@ export function AgentPanel() {
         { id: assistant, role: 'assistant', parts: [], state: 'running' },
       ],
     }))
-    // A run can end before its id arrives.
-    let settled = false
+    // A project change, cancellation or completion can retire this turn before its id arrives.
+    function turnState() {
+      const turn = useConversation.getState().turns.findLast((turn) => turn.id === assistant)
+      return turn?.role === 'assistant' ? turn.state : undefined
+    }
 
     const channel = new Channel<AgentEvent>()
     channel.onmessage = (update) => {
+      if (turnState() !== 'running') return
       if (update.type === 'event') {
         updateAssistant((turn) => ({ ...turn, parts: told(turn.parts, update.event) }))
         return
       }
-      settled = true
       useConversation.setState({ running: null })
       updateAssistant((turn) =>
         update.type === 'completed'
@@ -282,8 +285,11 @@ export function AgentPanel() {
     }
     try {
       const run = await commands.runAgent(message, channel)
-      if (!settled) useConversation.setState({ running: run })
+      const state = turnState()
+      if (state === 'running') useConversation.setState({ running: run })
+      if (state === 'cancelled' || state === undefined) send(commands.stopAgent, run)
     } catch (error) {
+      if (turnState() !== 'running') return
       updateAssistant((turn) => ({
         ...turn,
         parts: settle(turn.parts),
@@ -298,9 +304,7 @@ export function AgentPanel() {
     ) {
       useConversation.setState(({ turns }) => ({
         turns: turns.map((turn) =>
-          turn.id === assistant && turn.role === 'assistant' && turn.state === 'running'
-            ? update(turn)
-            : turn,
+          turn.id === assistant && turn.role === 'assistant' ? update(turn) : turn,
         ),
       }))
     }

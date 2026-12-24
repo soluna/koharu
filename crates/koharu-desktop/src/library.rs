@@ -92,7 +92,7 @@ impl Library {
     }
 
     /// A project's file, for a name that is a file name on every platform.
-    fn path(&self, name: &str) -> Result<PathBuf> {
+    pub(crate) fn path(&self, name: &str) -> Result<PathBuf> {
         ensure!(!name.trim().is_empty(), "a project name can't be empty");
         let options = OptionsForCheck {
             windows: true,

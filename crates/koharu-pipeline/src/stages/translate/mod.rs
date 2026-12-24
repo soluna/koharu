@@ -156,14 +156,13 @@ fn system_with_profile(
     Ok(sections.join("\n\n"))
 }
 
-fn load_profile(member: &Member) -> ProjectTranslationProfile {
+fn load_profile(member: &Member) -> Result<ProjectTranslationProfile> {
     let project_path = member.session.lock().path().to_path_buf();
-    project_profile::load_project_profile(&project_path).unwrap_or_else(|error| {
-        tracing::warn!(
-            "couldn't load project translation profile for {}: {error:#}",
+    project_profile::load_project_profile(&project_path).with_context(|| {
+        format!(
+            "failed to load project translation profile {}",
             project_path.display()
-        );
-        ProjectTranslationProfile::default()
+        )
     })
 }
 
@@ -193,7 +192,7 @@ pub(crate) async fn translate(
     let (read, vision, target) = (member.clone(), translator.vision, translator.target.clone());
     let (profile, page) = tokio::task::spawn_blocking(move || -> Result<_> {
         let _span = info_span!("read", stage = %Stage::Translate, page = read.index + 1).entered();
-        let profile = load_profile(&read);
+        let profile = load_profile(&read)?;
         let page = page(&read, vision, &target, &profile)?;
         Ok((profile, page))
     })

@@ -1,0 +1,126 @@
+---
+title: 'Operate Koharu through conversation'
+description: 'An Agent workflow from project creation and import through translation, review, correction, and export.'
+---
+
+Select **Agent** on the Projects screen to start a conversation, or connect an external agent over MCP to use the same desktop tools. The Agent uses Koharu's scene edits and processing pipeline, so changes are written to the project, shown on the canvas, and kept in the editor history.
+
+## Connect to MCP
+
+While Koharu is running, use the following MCP address.
+
+```text
+http://127.0.0.1:7878/mcp
+```
+
+The server listens on loopback without client authentication. Other local processes can use the tools. Keep the port private to this machine. Project tools can list, create, open, close and delete projects. Page tools work on the currently open project.
+
+The built-in Agent keeps its conversation when it creates or switches projects itself. Manual switches and switches by external MCP clients reset the built-in chat. Check the project name and confirm before deletion. Editor undo cannot restore a deleted project, a saved translation profile or an overwritten export.
+
+Hover over **MCP** in the title bar or focus it with Tab. The built-in Agent can call `get_mcp_status` even when an external client cannot connect. If port 7878 is occupied, free the port and restart Koharu.
+
+## Complete local workflow
+
+```text
+list_projects
+create_project
+import
+get_project
+run
+wait
+get_page
+view
+edit
+export
+```
+
+You can ask for the whole workflow in one request.
+
+> Create a project named Spring Day, import the images in `/Users/me/manga/volume-01`, detect and translate every page, inspect the lower-right region of page 3 after translation, correct the OCR and translation, apply the name glossary, and export a CBZ to `/Users/me/output/spring.cbz`.
+
+The Agent creates the project, imports the pages, starts the pipeline, and waits for the long-running job. It uses `get_page` and `view` for review and `edit` for scene corrections. Ask it to view a region or the original scan when text is too small.
+
+## Common scenarios
+
+### Project management
+
+- List projects and open a named project
+- Create a project for a new chapter
+- Close the current project before switching
+- Require explicit confirmation before deletion
+
+### Import
+
+- Import images and image folders
+- Import ZIP, CBZ, RAR, and CBR archives
+- Import PDFs
+- Import AVIF and JPEG XL images
+- Split a long webtoon strip at gutters
+
+### Processing
+
+- Process the whole project
+- Process selected pages
+- Re-run selected text blocks
+- Run only detection, recognition, cleanup, or translation stages
+- Override typed model and stage settings for one run without changing saved defaults
+- Wait for progress, inspect failed pages, stop jobs, and unload models
+
+This `run` request translates already recognized text into Simplified Chinese with instructions just for this run.
+
+```json
+{
+  "target": "project",
+  "stages": ["translate"],
+  "overrides": {
+    "translator_target": "zh-Hans",
+    "translator_instructions": "Preserve honorifics and follow the project glossary."
+  }
+}
+```
+
+Pass the returned run ID to `wait`. Each call waits up to 30 seconds. Repeat until an end event arrives, then read the project again and review any failed pages before retrying.
+
+### Review and correction
+
+- Inspect source and translation text
+- View original scans at a larger scale
+- Correct OCR
+- Edit translation, rich text, and ruby
+- Adjust text frames, sizes, positions, and transforms
+- Apply project terminology consistently
+- Normalize Chinese punctuation
+- Re-layout one page
+
+For edits that depend on a previous read, pass its `revision` as `expected_revision`. On a conflict, reread the project and review the changes. `run` checks at queue time and allows edits during processing. Saving the translation profile can check the scene revision, but the sidecar has no independent revision guard. Read the current profile, preserve unrelated fields and save the complete profile.
+
+### Export
+
+- Export PNG, JPEG, WebP, AVIF, or JPEG XL
+- Export layered PSD
+- Export CBZ or PDF
+- Export selected pages
+
+## Example review requests
+
+```text
+Review pages 2 through 5. Read the text blocks first, then view any uncertain regions. Correct clear OCR errors only. Keep the existing translations and layout, and report the layers you changed.
+```
+
+```text
+Review character names across the project. Discover candidate terms and show me the replacement preview. Do not apply it until I confirm.
+```
+
+```text
+View page 8 at its final size. If lettering overflows a balloon, adjust only that page's layout. Keep the source and translation content.
+```
+
+## Current boundaries
+
+- One desktop process keeps one current project
+- Local imports use absolute paths
+- Koharu keeps provider credentials out of Agent arguments
+- The translation profile is stored beside the project as `<project>.khr.translation.json`
+- Online gallery search and chapter downloads are a later extension
+
+The complete scenario catalogue, ownership map, implementation phases, and acceptance checklist are in `docs/agent-mcp-handoff.md`.

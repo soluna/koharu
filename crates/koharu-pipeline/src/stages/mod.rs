@@ -109,6 +109,7 @@ impl Member {
             if member.cancel.is_cancelled() {
                 return Ok(());
             }
+            session.check_revision(None)?;
             let ops = write(&session)?;
             if !ops.is_empty() {
                 session.apply(Edit {

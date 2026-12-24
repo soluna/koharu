@@ -27,6 +27,7 @@
     "emptyDescription": "Ajandan bu projeyi incelemesini, çevirmesini, düzenlemesini veya işlemesini isteyin. Sayfa görüntülerini yalnızca gerektiğinde görür.",
     "emptyTitle": "Koharu ne yapsın?",
     "failed": "Ajan isteği başarısız oldu.",
+    "homeDescription": "Koharu’dan bir proje oluşturmasını veya açmasını isteyin ve aynı mesajda sonraki adımı belirtin.",
     "loading": "Ajan yükleniyor…",
     "message": "Koharu Ajanına mesaj gönder",
     "model": "Model",
@@ -425,6 +426,12 @@
     "translationLabel": "{{name}} çevirisi",
     "unlock": "{{name}} öğesinin kilidini aç",
     "unlocked": "Kilitsiz"
+  },
+  "mcp": {
+    "failed": "MCP sunucusu kullanılamıyor: {{error}}",
+    "label": "MCP",
+    "running": "MCP sunucusu {{address}} adresinde çalışıyor",
+    "starting": "MCP sunucusu başlatılıyor"
   },
   "menu": {
     "about": "Hakkında",

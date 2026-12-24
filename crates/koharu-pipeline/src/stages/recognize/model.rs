@@ -1,6 +1,7 @@
 use image::DynamicImage;
 use koharu_ml::{baberu_ocr::BaberuOcr, hayai_ocr::HayaiOcr, manga_ocr_ar::MangaOcrAr};
 use koharu_runtime::Device;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use strum::{Display, VariantArray};
 
@@ -11,7 +12,7 @@ use super::paddle_ocr_vl::PaddleOcrVl;
     Clone, Copy, Debug, Default, Display, Eq, Hash, PartialEq, Serialize, Deserialize, VariantArray,
 )]
 #[serde(rename_all = "kebab-case")]
-#[derive(specta::Type)]
+#[derive(specta::Type, JsonSchema)]
 pub enum Recognizer {
     #[strum(to_string = "Manga OCR AR")]
     MangaOcrAr,

@@ -128,7 +128,7 @@
           },
           {
             "group": "Koharu Agent",
-            "pages": ["agent/setup", "agent/projects"]
+            "pages": ["agent/setup", "agent/projects", "agent/automation"]
           },
           {
             "group": "How it works",
@@ -404,7 +404,7 @@
           },
           {
             "group": "Koharu Agent",
-            "pages": ["zh/agent/setup", "zh/agent/projects"]
+            "pages": ["zh/agent/setup", "zh/agent/projects", "zh/agent/automation"]
           },
           {
             "group": "工作原理",

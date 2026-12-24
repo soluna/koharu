@@ -27,6 +27,7 @@
     "emptyDescription": "讓代理檢查、翻譯、編輯或處理此專案。它只會在需要時查看頁面影像。",
     "emptyTitle": "要讓 Koharu 做什麼？",
     "failed": "代理要求失敗。",
+    "homeDescription": "告訴 Koharu 要建立或開啟哪個專案，以及接下來要做什麼。一則訊息就夠了。",
     "loading": "正在載入代理…",
     "message": "傳送訊息給 Koharu 代理",
     "model": "模型",
@@ -425,6 +426,12 @@
     "translationLabel": "{{name}} 的譯文",
     "unlock": "解鎖 {{name}}",
     "unlocked": "未鎖定"
+  },
+  "mcp": {
+    "failed": "MCP 服務無法使用：{{error}}",
+    "label": "MCP",
+    "running": "MCP 服務執行於 {{address}}",
+    "starting": "MCP 服務啟動中"
   },
   "menu": {
     "about": "關於",

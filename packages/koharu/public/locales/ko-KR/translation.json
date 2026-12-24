@@ -27,6 +27,7 @@
     "emptyDescription": "에이전트에게 이 프로젝트의 검사, 번역, 편집 또는 처리를 요청하세요. 페이지 이미지는 필요할 때만 확인합니다.",
     "emptyTitle": "Koharu에게 무엇을 시킬까요?",
     "failed": "에이전트 요청에 실패했습니다.",
+    "homeDescription": "Koharu에 프로젝트를 만들거나 열어 달라고 요청하고, 이어서 할 작업도 같은 메시지에 적어 주세요.",
     "loading": "에이전트 불러오는 중…",
     "message": "Koharu 에이전트에게 메시지 보내기",
     "model": "모델",
@@ -425,6 +426,12 @@
     "translationLabel": "{{name}} 번역",
     "unlock": "{{name}} 잠금 해제",
     "unlocked": "잠금 해제됨"
+  },
+  "mcp": {
+    "failed": "MCP 서버를 사용할 수 없습니다: {{error}}",
+    "label": "MCP",
+    "running": "MCP 서버가 {{address}}에서 실행 중",
+    "starting": "MCP 서버 시작 중"
   },
   "menu": {
     "about": "정보",

@@ -26,6 +26,7 @@ export type Turn =
     }
 
 interface Conversation {
+  homeOpen: boolean
   turns: Turn[]
   /** The message being written. */
   prompt: string
@@ -33,10 +34,9 @@ interface Conversation {
   running: number | null
 }
 
-/** The open project's conversation with the agent, which goes when the project closes, as the
- * desktop's does. It outlives the panel, whose place settings and the reader take while a run goes
- * on. */
+/** Shared by the start dialog and editor, even when an agent tool switches projects. */
 export const useConversation = create<Conversation>()(() => ({
+  homeOpen: false,
   turns: [],
   prompt: '',
   running: null,

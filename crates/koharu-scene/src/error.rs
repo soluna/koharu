@@ -22,6 +22,8 @@ pub enum Error {
     Corrupt(String),
     #[error("{} is open in another window", .0.display())]
     ProjectLocked(PathBuf),
+    #[error("the project has been closed")]
+    Closed,
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]

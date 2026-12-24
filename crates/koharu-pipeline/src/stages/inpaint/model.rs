@@ -13,6 +13,7 @@ use koharu_ml::{
     qwen_image_uncensored::{self, QwenImageUncensored},
 };
 use koharu_runtime::Device;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use strum::{Display, VariantArray};
 
@@ -21,7 +22,7 @@ use strum::{Display, VariantArray};
     Clone, Copy, Debug, Default, Display, Eq, Hash, PartialEq, Serialize, Deserialize, VariantArray,
 )]
 #[serde(rename_all = "kebab-case")]
-#[derive(specta::Type)]
+#[derive(specta::Type, JsonSchema)]
 pub enum Inpainter {
     #[default]
     #[strum(to_string = "LaMa")]

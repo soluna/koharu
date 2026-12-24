@@ -27,6 +27,7 @@
     "emptyDescription": "让智能体检查、翻译、编辑或者处理箇个项目。有需要个辰光，伊才会查看页面图像。",
     "emptyTitle": "侬想让 Koharu 做啥？",
     "failed": "智能体个请求失败哉。",
+    "homeDescription": "侬好让 Koharu 新建或者打开一个项目，接下去要做个事体也好一道讲。",
     "loading": "来勒加载智能体…",
     "message": "发消息畀 Koharu 智能体",
     "model": "模型",
@@ -425,6 +426,12 @@
     "translationLabel": "{{name}} 个译文",
     "unlock": "解锁 {{name}}",
     "unlocked": "呒没锁牢"
+  },
+  "mcp": {
+    "failed": "MCP 服务器不可用：{{error}}",
+    "label": "MCP",
+    "running": "MCP 服务器运行在 {{address}}",
+    "starting": "MCP 服务器启动中"
   },
   "menu": {
     "about": "关于",

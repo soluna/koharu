@@ -27,6 +27,7 @@
     "emptyDescription": "エージェントにこのプロジェクトの確認、翻訳、編集、処理を依頼できます。ページ画像は必要な場合にのみ表示されます。",
     "emptyTitle": "Koharuに何をさせますか？",
     "failed": "エージェントのリクエストに失敗しました。",
+    "homeDescription": "プロジェクトの作成や既存のプロジェクトを開く操作と、その後の作業をまとめて Koharu に依頼できます。",
     "loading": "エージェントを読み込み中…",
     "message": "Koharuエージェントにメッセージを送信",
     "model": "モデル",
@@ -425,6 +426,12 @@
     "translationLabel": "{{name}}の翻訳",
     "unlock": "{{name}}のロックを解除",
     "unlocked": "ロックなし"
+  },
+  "mcp": {
+    "failed": "MCP サーバーを利用できません: {{error}}",
+    "label": "MCP",
+    "running": "MCP サーバーは {{address}} で実行中",
+    "starting": "MCP サーバーを起動しています"
   },
   "menu": {
     "about": "Koharuについて",

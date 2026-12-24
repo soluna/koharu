@@ -4,27 +4,45 @@
 
 use std::sync::Arc;
 
-use koharu_scene::{Answer, Change, Edit, Query};
+use koharu_scene::{Answer, Change, Edit, Query, Revision, Session};
+use parking_lot::Mutex;
 use tauri::State;
 
 use super::Result;
 use crate::app::App;
 
+/// Bind the command to its starting session. The revision check, plan, edit
+/// and response must all describe the same state, including on a no-op.
+pub(crate) async fn with_session<T: Send + 'static>(
+    session: Arc<Mutex<Session>>,
+    expected: Option<Revision>,
+    command: impl FnOnce(&mut Session) -> anyhow::Result<T> + Send + 'static,
+) -> anyhow::Result<T> {
+    tokio::task::spawn_blocking(move || {
+        let mut session = session.lock();
+        session.check_revision(expected.as_ref())?;
+        command(&mut session)
+    })
+    .await?
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn query(app: State<'_, Arc<App>>, query: Query) -> Result<Answer> {
-    let app = Arc::clone(&app);
-    Ok(tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        Ok(app.session()?.lock().query(query)?)
+    Ok(with_session(app.session()?, None, move |session| {
+        Ok(session.query(query)?)
     })
-    .await??)
+    .await?)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn edit(app: State<'_, Arc<App>>, edit: Edit) -> Result<Change> {
-    let app = Arc::clone(&app);
-    Ok(tokio::task::spawn_blocking(move || app.edit(edit)).await??)
+    Ok(with_session(app.session()?, None, move |session| {
+        tracing::info!(label = %edit.label, ops = edit.ops.len(), "edit");
+        Ok(session.apply(edit)?)
+    })
+    .await?)
 }
 
 /// Shows the page as `edit` would leave it, without making it, while its
@@ -39,23 +57,21 @@ pub async fn preview(app: State<'_, Arc<App>>, edit: Option<Edit>) -> Result<()>
 #[tauri::command]
 #[specta::specta]
 pub async fn undo(app: State<'_, Arc<App>>) -> Result<()> {
-    let app = Arc::clone(&app);
-    Ok(tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        app.session()?.lock().undo()?;
+    Ok(with_session(app.session()?, None, move |session| {
+        session.undo()?;
         Ok(())
     })
-    .await??)
+    .await?)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn redo(app: State<'_, Arc<App>>) -> Result<()> {
-    let app = Arc::clone(&app);
-    Ok(tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        app.session()?.lock().redo()?;
+    Ok(with_session(app.session()?, None, move |session| {
+        session.redo()?;
         Ok(())
     })
-    .await??)
+    .await?)
 }
 
 /// Goes to the project as it was after `step` steps, as a click in
@@ -63,10 +79,9 @@ pub async fn redo(app: State<'_, Arc<App>>) -> Result<()> {
 #[tauri::command]
 #[specta::specta]
 pub async fn go_to(app: State<'_, Arc<App>>, step: usize) -> Result<()> {
-    let app = Arc::clone(&app);
-    Ok(tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        app.session()?.lock().go_to(step)?;
+    Ok(with_session(app.session()?, None, move |session| {
+        session.go_to(step)?;
         Ok(())
     })
-    .await??)
+    .await?)
 }

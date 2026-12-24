@@ -27,6 +27,7 @@ use rig_core::{
     effect::{Answered, EffectKind},
     operation::Completion,
     streaming::{Item, StreamEvent},
+    tool::ToolContext,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -34,15 +35,18 @@ use tokio::sync::Mutex;
 
 use koharu_llm::{Context, KOHARU};
 
-use crate::{Tools, tools::refusal};
+#[cfg(test)]
+use crate::Tools;
+use crate::tools::{current, refusal};
 
 /// The system prompt: Koharu's own, not a setting, since it describes the
 /// tools and the project document, which Koharu owns.
 const PROMPT: &str = indoc! {"
     You are Koharu Agent, operating a manga translation project inside Koharu.
-    The project's state when the request began is the JSON file with id project; tool results report changes since.
+    The optional JSON document named project describes the project at the start of this request. Use get_open_project to check the current project when available.
+    If needed, create or open the requested project first. Wait for each dependent tool result before continuing. Use the current revision for writes. On a conflict, inspect the changes before retrying.
     Use the provided tools whenever the user asks to inspect or change the project. Never claim a change succeeded unless its tool result says it succeeded.
-    All project changes are revisioned and reversible. Do not ask for permission. Continue using tools until the request is complete or cannot be completed.
+    Only scene edits have undo history. Never delete a project without explicit user confirmation for that project. Continue until the request is complete or cannot be completed.
     Do not invent identifiers. Preserve artwork and existing authored content unless the user asks to change them."};
 
 /// `[agent]`: the agent's model and how much it reasons.
@@ -78,9 +82,8 @@ pub enum Event {
 
 type Events = Arc<dyn Fn(Event) + Send + Sync>;
 
-/// The agent's conversation about one open project, on one model.
+/// The agent's conversation on one model.
 pub struct Agent {
-    tools: Tools,
     toolset: ToolSet,
     model: DynModel<Completion>,
     context: Context,
@@ -96,16 +99,8 @@ enum Failure {
 }
 
 impl Agent {
-    /// The conversation about `tools`' project, calling the tools in
-    /// `toolset`: the agent's own and the app's.
-    pub fn new(
-        tools: Tools,
-        toolset: ToolSet,
-        model: DynModel<Completion>,
-        context: Context,
-    ) -> Self {
+    pub fn new(toolset: ToolSet, model: DynModel<Completion>, context: Context) -> Self {
         Self {
-            tools,
             toolset,
             model,
             context,
@@ -128,13 +123,14 @@ impl Agent {
     pub async fn run(
         &mut self,
         prompt: &str,
+        tools: ToolContext,
         events: impl Fn(Event) + Send + Sync + 'static,
     ) -> Result<String> {
         let events: Events = Arc::new(events);
-        match self.attempt(prompt, &events).await {
+        match self.attempt(prompt, &tools, &events).await {
             Err(Failure::Overflow(_)) => {
                 self.context.compact(&self.model).await?;
-                self.attempt(prompt, &events)
+                self.attempt(prompt, &tools, &events)
                     .await
                     .map_err(|failure| match failure {
                         Failure::Overflow(error) | Failure::Other(error) => error,
@@ -145,7 +141,12 @@ impl Agent {
         }
     }
 
-    async fn attempt(&mut self, prompt: &str, events: &Events) -> Result<String, Failure> {
+    async fn attempt(
+        &mut self,
+        prompt: &str,
+        tool_context: &ToolContext,
+        events: &Events,
+    ) -> Result<String, Failure> {
         let acted = Arc::new(AtomicBool::new(false));
         let earlier = self.context.messages().len();
         let run = Arc::new(Mutex::new(Run {
@@ -190,19 +191,16 @@ impl Agent {
             .messages()
             .iter()
             .map(|message| Message::clone(message));
-        let mut stream = agent
-            .build()
-            .prompt(Message::user(prompt))
-            .history(history)
-            // rig sends the document ahead of the history with each of the
-            // run's requests and keeps it out of the history, so the model
-            // sees only the project's latest state.
-            .document(Document {
+        let mut request = agent.build().prompt(Message::user(prompt)).history(history);
+        if let Some(tools) = current(tool_context) {
+            request = request.document(Document {
                 id: "project".to_owned(),
-                text: self.tools.context().map_err(Failure::Other)?.to_string(),
+                text: tools.context().map_err(Failure::Other)?.to_string(),
                 additional_props: Default::default(),
-            })
-            .tool_context(self.tools.tool_context())
+            });
+        }
+        let mut stream = request
+            .tool_context(tool_context.clone())
             // rig always has a limit, and its default of one ends a run at its
             // first tool call.
             .max_turns(usize::MAX)
@@ -443,16 +441,11 @@ mod tests {
             call("1", "get_page", json!({"page": page})),
             reply("The page is empty."),
         ]);
-        let mut agent = Agent::new(
-            tools,
-            Tools::toolset(),
-            model.clone().erase(),
-            Context::default(),
-        );
+        let mut agent = Agent::new(Tools::toolset(), model.clone().erase(), Context::default());
         let events = Arc::new(Mutex::new(Vec::new()));
         let heard = Arc::clone(&events);
         let answer = agent
-            .run("What is on the page?", move |event| {
+            .run("What is on the page?", tools.tool_context(), move |event| {
                 heard
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -487,14 +480,9 @@ mod tests {
             call("2", "get_page", json!({"page": page})),
             reply("Done."),
         ]);
-        let mut agent = Agent::new(
-            tools,
-            Tools::toolset(),
-            model.clone().erase(),
-            Context::default(),
-        );
+        let mut agent = Agent::new(Tools::toolset(), model.clone().erase(), Context::default());
         let answer = agent
-            .run("Read the page.", |_| {})
+            .run("Read the page.", tools.tool_context(), |_| {})
             .await
             .expect("an answer");
         assert_eq!(answer, "Done.");
@@ -525,9 +513,9 @@ mod tests {
             })
             .collect();
         context.record([(earlier, usage(10_000))]);
-        let mut agent = Agent::new(tools, Tools::toolset(), model.clone().erase(), context);
+        let mut agent = Agent::new(Tools::toolset(), model.clone().erase(), context);
         let answer = agent
-            .run("Read the page.", |_| {})
+            .run("Read the page.", tools.tool_context(), |_| {})
             .await
             .expect("an answer");
         assert_eq!(answer, "Done.");
@@ -547,13 +535,11 @@ mod tests {
         let (_dir, tools, _) = project();
         let overflow = MockStreamEvent::Error(MockError::request("the prompt is too long"));
         let model = model(vec![vec![overflow], reply("Done.")]);
-        let mut agent = Agent::new(
-            tools,
-            Tools::toolset(),
-            model.clone().erase(),
-            Context::default(),
-        );
-        let answer = agent.run("Go on.", |_| {}).await.expect("an answer");
+        let mut agent = Agent::new(Tools::toolset(), model.clone().erase(), Context::default());
+        let answer = agent
+            .run("Go on.", tools.tool_context(), |_| {})
+            .await
+            .expect("an answer");
         assert_eq!(answer, "Done.");
         assert_eq!(model.request_count(), 2);
     }

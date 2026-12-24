@@ -11,7 +11,7 @@ Koharu Agent is a project assistant inside the editor. It runs on any model you 
     model. See [translation providers](/models/providers).
   </Step>
   <Step title='Open the Agent panel'>
-    Open a project and select the **Agent** tab on the right, beside **Layers** and **Story**.
+    Select **Agent** on the Projects screen to start before opening a project. In the editor, choose **Agent** beside **Layers** and **Story**.
   </Step>
   <Step title='Choose a model'>
     Select a model and a reasoning level under the message box. **Provider default** uses the
@@ -23,7 +23,7 @@ Koharu Agent is a project assistant inside the editor. It runs on any model you 
 
 ## What context is shared
 
-Each request starts with the open project's outline: its pages and their layers. The Agent renders and attaches a page image only when it calls its page-view tool; it does not attach every page. A hosted model's provider receives what the Agent sends it.
+When a project is open, each request includes its page outline, translation progress and revision. The Agent can request layer details. The Agent renders and attaches a page image only when it calls its page-view tool; it does not attach every page. A hosted model's provider receives what the Agent sends it.
 
 <Note>
   The Agent and translation share provider connections, but not models: the Agent's model and
@@ -33,13 +33,15 @@ Each request starts with the open project's outline: its pages and their layers.
 
 ## Connect other agents over MCP
 
-While Koharu runs, it serves the same tools to agents in other programs over MCP's Streamable HTTP transport. Add this URL to an MCP client on the same machine:
+While Koharu runs, it serves its desktop toolset to agents in other programs over MCP's Streamable HTTP transport. Add this URL to an MCP client on the same machine.
 
 ```text
 http://127.0.0.1:7878/mcp
 ```
 
-The URL is the same at every launch; if another program already uses port 7878 when Koharu starts, the server doesn't run. The server works on whichever project is open, accepts connections from this machine only, and refuses requests from web pages.
+The URL is the same at every launch; if another program already uses port 7878 when Koharu starts, the server doesn't run. Project query, edit, and processing tools work on the current open project. The desktop toolset also includes project lifecycle, import/export, and fork-specific translation tools. The server accepts connections from this machine only and refuses requests from web pages.
+
+Hover over **MCP** in the title bar or focus it with Tab to see the endpoint or startup error. If port 7878 is busy, identify the other listener, free the port and restart Koharu. The built-in Agent can also call `get_mcp_status`. An external client cannot query a server that failed to start.
 
 <Card title='Work with a project' icon='message-square' href='/agent/projects'>
   Give the Agent a precise scope, review its edits, and use project history.

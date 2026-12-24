@@ -138,9 +138,21 @@ impl Screen {
         }
     }
 
-    /// The open project's canvas, set up as the interface asked, or none.
-    pub fn set_canvas(&self, canvas: Option<Canvas>) {
-        self.change(move |main| main.set_canvas(canvas));
+    /// The open project's canvas, set up as the interface asked.
+    pub fn set_canvas(&self, canvas: Canvas) {
+        self.change(move |main| main.set_canvas(Some(canvas)));
+    }
+
+    /// Called on the lifecycle worker without a project or session lock.
+    /// The main thread must commit pending typing before the file is closed.
+    pub fn detach_canvas(&self) {
+        let (done, finished) = std::sync::mpsc::channel();
+        self.change(move |main| {
+            main.set_canvas(None);
+            let _ = done.send(());
+        });
+        // With no window the closure is dropped and there is no typing to commit.
+        let _ = finished.recv();
     }
 
     /// What the canvas shows, after a change, with the page facing it in a
@@ -577,7 +589,7 @@ impl Main {
     }
 
     fn set_canvas(&mut self, canvas: Option<Canvas>) {
-        // Typing commits into the canvas's own project, which may have closed.
+        // Typing commits into the canvas's own project before the file closes.
         // The same project shown again has lost its pages, and the text too.
         if let Some(old) = &mut self.canvas
             && canvas

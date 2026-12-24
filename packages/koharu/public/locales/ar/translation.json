@@ -27,6 +27,7 @@
     "emptyDescription": "اطلب من Agent فحص هذا المشروع أو ترجمته أو تعديله أو معالجته. لن يعرض صور الصفحات إلا عند الحاجة.",
     "emptyTitle": "ماذا ينبغي أن يفعل Koharu؟",
     "failed": "فشل طلب Agent.",
+    "homeDescription": "اطلب من Koharu إنشاء مشروع أو فتحه، ثم اشرح ما تريد فعله في الرسالة نفسها.",
     "loading": "جارٍ تحميل الوكيل…",
     "message": "راسل Koharu Agent",
     "model": "النموذج",
@@ -425,6 +426,12 @@
     "translationLabel": "ترجمة {{name}}",
     "unlock": "إلغاء قفل {{name}}",
     "unlocked": "غير مقفل"
+  },
+  "mcp": {
+    "failed": "خادم MCP غير متاح: {{error}}",
+    "label": "MCP",
+    "running": "خادم MCP يعمل على {{address}}",
+    "starting": "جار بدء خادم MCP"
   },
   "menu": {
     "about": "عن البرنامج",

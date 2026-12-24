@@ -18,43 +18,31 @@ pub fn list_projects(app: State<'_, Arc<App>>) -> Result<Vec<String>> {
 #[specta::specta]
 pub async fn create(app: State<'_, Arc<App>>, name: String) -> Result<()> {
     let app = Arc::clone(&app);
-    Ok(tokio::task::spawn_blocking(move || {
-        let session = app.library.create(&name)?;
-        app.open(name, session)
-    })
-    .await??)
+    tokio::task::spawn_blocking(move || app.lifecycle(None)?.open(&name, true)).await??;
+    Ok(())
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn open(app: State<'_, Arc<App>>, name: String) -> Result<()> {
     let app = Arc::clone(&app);
-    Ok(tokio::task::spawn_blocking(move || {
-        let session = app.library.open(&name)?;
-        app.open(name, session)
-    })
-    .await??)
+    tokio::task::spawn_blocking(move || app.lifecycle(None)?.open(&name, false)).await??;
+    Ok(())
 }
 
 /// Deletes a project, closing it first if it's the open one.
 #[tauri::command]
 #[specta::specta]
-pub fn delete_project(app: State<'_, Arc<App>>, name: String) -> Result<()> {
-    if app
-        .project
-        .lock()
-        .as_ref()
-        .is_some_and(|project| project.name == name)
-    {
-        app.close();
-    }
-    Ok(app.library.delete(&name)?)
+pub async fn delete_project(app: State<'_, Arc<App>>, name: String) -> Result<()> {
+    let app = Arc::clone(&app);
+    Ok(tokio::task::spawn_blocking(move || app.lifecycle(None)?.delete(&name)).await??)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn close(app: State<'_, Arc<App>>) {
-    app.close();
+pub async fn close(app: State<'_, Arc<App>>) -> Result<()> {
+    let app = Arc::clone(&app);
+    Ok(tokio::task::spawn_blocking(move || anyhow::Ok(app.lifecycle(None)?.close())).await??)
 }
 
 /// The open project's name, for an interface that loaded after it opened.

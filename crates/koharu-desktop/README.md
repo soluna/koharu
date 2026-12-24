@@ -46,9 +46,12 @@ do: with the scene's own queries and edits, its undo and redo, and its history.
   whichever writer made it, and the window redraws and tells the interface.
   It redraws only for a change it may show: one to a page it shows, or one
   that takes a page away.
-- **Outside agents** reach the open project over MCP at `127.0.0.1:7878`, always
-  on, with the same tools as the agent panel. The port is fixed so a client's
-  settings stay valid from one launch to the next.
+- **Outside agents** reach the desktop toolset over MCP at `127.0.0.1:7878`.
+  Alongside the shared project tools, it exposes project lifecycle, import and
+  export, translation profile, glossary, Chinese punctuation, and page relayout
+  operations. The port is fixed so a client's settings stay valid from one
+  launch to the next. The title bar and `get_mcp_status` report starting,
+  running, and bind-failure states.
 
 ## 3. Projects
 
@@ -101,8 +104,13 @@ do: with the scene's own queries and edits, its undo and redo, and its history.
   that owns it when saved.
 - **Typing** on the canvas commits before an export, and when the project
   closes, another opens, or Koharu quits, as leaving its page does.
-- **Runs.** The pipeline's runs and the agent's run on the open project are told
-  to the interface as they go; closing the project stops them.
+- **Runs.** Closing a project retires its session and stops pipeline work.
+  The built-in Agent can start from Projects. Its own switches keep the run
+  and chat. Other project switches reset both. The `project` event carries
+  `name` and `keep_chat` so the panel and desktop make the same decision.
+- **Project transitions.** The library, OS file handler, gallery, desktop
+  commands and agent tools share the app's lifecycle lock. Each background
+  edit checks the captured session before it writes.
 - **One instance.** Opening Koharu again, or a file with it, brings its window
   forward with the file, and the window keeps its size, position, and
   maximized or full-screen state.

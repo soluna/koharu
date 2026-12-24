@@ -42,8 +42,8 @@ async fn main() -> Result<()> {
     let pipeline = Pipeline::new(koharu_config::get::<PipelineConfig>()?);
     // The process's, which the pipeline draws a painted area's page with.
     let renderer = Renderer::get().clone();
-    let server = McpServer::start(cli.port, Tools::toolset()).await?;
-    server.open(Some(Tools::new(session, pipeline, renderer)));
+    let tools = Tools::new(session, pipeline, renderer);
+    let server = McpServer::start(cli.port, Tools::toolset(), tools.tool_context()).await?;
     println!("http://{}/mcp", server.address());
     tokio::signal::ctrl_c().await?;
     Ok(())
