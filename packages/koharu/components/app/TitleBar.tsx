@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next'
 
 import { AboutDialog } from '@/components/app/AboutDialog'
 import { McpStatusBadge } from '@/components/app/McpStatusBadge'
+import { checkForUpdates, Updater } from '@/components/app/Updater'
 import { useMacOS, WindowControls } from '@/components/app/WindowChrome'
 import { Choice } from '@/components/controls/Choice'
 import { zoomStep } from '@/components/editor/CanvasWorkspace'
@@ -404,12 +405,16 @@ export function TitleBar() {
                 {t('menu.feedback')}
               </MenubarItem>
               <MenubarSeparator />
+              <MenubarItem onClick={() => void checkForUpdates(true)}>
+                {t('menu.checkForUpdates')}
+              </MenubarItem>
               <MenubarItem onClick={() => setAboutOpen(true)}>{t('menu.about')}</MenubarItem>
             </MenubarContent>
           </MenubarMenu>
         </Menubar>
 
         <div className='min-w-0 flex-1' />
+        <Updater />
         <McpStatusBadge />
         <div className='pointer-events-none absolute inset-y-0 left-1/2 flex max-w-[40vw] min-w-16 -translate-x-1/2 items-center justify-center px-3 text-[11px] text-muted-foreground select-none'>
           {project ? (

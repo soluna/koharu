@@ -87,7 +87,6 @@ describe('window chrome', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Help' }))
     expect(screen.queryByRole('menuitem', { name: 'Discord' })).not.toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Donate' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: 'Check for updates' })).not.toBeInTheDocument()
     fireEvent.click(await screen.findByRole('menuitem', { name: 'GitHub' }))
     expect(nativeOpenUrl).toHaveBeenLastCalledWith('https://github.com/soluna/koharu')
   })

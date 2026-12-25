@@ -975,17 +975,24 @@
   },
   "updater": {
     "available": {
-      "description": "Koharu <strong>{{version}}</strong> est prêt à être installé",
+      "description": "Koharu {{current}} → <strong>{{version}}</strong>",
       "title": "Mise à jour disponible"
     },
+    "blocked": "Fermez le projet et attendez la fin des tâches avant la mise à jour.",
     "close": "Fermer",
     "downloading": {
       "subtitle": "Koharu {{version}}",
       "title": "Téléchargement de la mise à jour…"
     },
     "error": {
-      "description": "Un problème est survenu pendant la mise à jour",
+      "check": "Impossible de récupérer les informations de version.",
+      "download": "Impossible de télécharger ou de vérifier la mise à jour.",
+      "install": "Impossible de terminer l’installation ou de redémarrer.",
       "title": "Échec de la mise à jour"
+    },
+    "install": "Installer et redémarrer",
+    "installing": {
+      "title": "Installation de la mise à jour…"
     },
     "later": "Plus tard",
     "latest": {
@@ -993,8 +1000,12 @@
       "title": "Aucune mise à jour"
     },
     "noNotes": "Aucune note de version fournie.",
+    "ready": {
+      "title": "Téléchargement vérifié"
+    },
+    "releasePage": "Voir les versions",
     "retry": "Réessayer",
-    "update": "Mettre à jour"
+    "update": "Télécharger la mise à jour"
   },
   "window": {
     "close": "Fermer",

@@ -16,6 +16,9 @@
     "core:window:allow-set-progress-bar",
     "opener:default",
     "process:default",
-    "sentry:default"
+    "sentry:default",
+    "updater:allow-check",
+    "updater:allow-download",
+    "updater:allow-install"
   ]
 }

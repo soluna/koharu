@@ -25,7 +25,7 @@
 | **Side-by-Side Source Comparison** | Toggle a synchronized source-page preview pane right next to the active canvas, following pan, zoom, and rotation in real time. Coexists with upstream's Hold Show Original shortcut. |
 | **Project Glossary, Chinese Punctuation Normalization & Per-Project Translation Profiles** | Stores per-project glossary entries, style presets (`Default` / `Natural` / `Faithful` / `Light novel`), honorifics and SFX policies (`Keep original` skips SFX blocks completely), custom instructions, and Chinese punctuation rules in a sidecar `<project>.khr.translation.json` file (keeping `.khr 1.4.0` 100% compatible). Supports proper-noun candidate discovery, page-prioritized prompt injection, previewed single-pass batch glossary apply, and undoable Chinese punctuation normalization. |
 | **Typography & Layout Complements** | Built on top of upstream `v0.127.3`'s native `Kernel × Script` font matrix, live-drag leading/tracking/border-width, Saved Styles, Find & Replace, and Free Transform: adds **global default layout policies** (direction, alignment, line height, tracking in thousandths of an em, balloon inset, stroke policy/color/width), **one-click Re-layout Page** (undoable, no LLM call), **frame fit / anchor / balloon inset** controls, **precise rotation** (preserving 3×3 perspective transforms), **block-level Keep Original** toggle (hides block without erasing translation or cleanup), and **Apply Style to Page**. |
-| **Fork-Safe Packaging & CI** | Removes the upstream auto-update popup so custom builds are never overwritten by upstream releases. Ships a self-contained Windows x64 (NSIS) + macOS Apple Silicon (DMG) GitHub Actions release workflow with `cargo-tauri` / `cargo-gc` binary caching. |
+| **Signed desktop updates** | Windows x64 and Apple Silicon builds check this fork's [dev-latest release](https://github.com/soluna/koharu/releases/tag/dev-latest) on startup or via **Help → Check for Updates**. Koharu verifies the download and its signed version before offering to install and restart. [Release guide](docs/self-updates.md) |
 
 ---
 
@@ -51,7 +51,8 @@
 
 ## Installation
 
-Download installers from the [Releases](https://github.com/soluna/koharu/releases) page:
+Install the current version linked in the [dev-latest release notes](https://github.com/soluna/koharu/releases/tag/dev-latest). Builds through `0.127.3` require this manual step once. For future updates, close your project and wait for running tasks to finish before downloading.
+
 - **Windows x64**: `*-setup.exe` (NSIS installer)
 - **macOS Apple Silicon (ARM64)**: `*.dmg`
 

@@ -208,6 +208,7 @@ tauri-plugin-log = { git = "https://github.com/mayocream/plugins-workspace", rev
 tauri-plugin-opener = { git = "https://github.com/mayocream/plugins-workspace", rev = "8128190f25e7178bed52e090df68e1c462def147" }
 tauri-plugin-process = { git = "https://github.com/mayocream/plugins-workspace", rev = "8128190f25e7178bed52e090df68e1c462def147" }
 tauri-plugin-single-instance = { git = "https://github.com/mayocream/plugins-workspace", rev = "8128190f25e7178bed52e090df68e1c462def147" }
+tauri-plugin-updater = { git = "https://github.com/mayocream/plugins-workspace", rev = "8128190f25e7178bed52e090df68e1c462def147" }
 tauri-plugin-window-state = { git = "https://github.com/mayocream/plugins-workspace", rev = "8128190f25e7178bed52e090df68e1c462def147" }
 tauri-runtime-cef = { git = "https://github.com/mayocream/tauri", rev = "cdbca35e995ceac70c0209eb0e365e29cf125c16", features = ["unstable"] }
 tempfile = "3.27.0"

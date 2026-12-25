@@ -64,5 +64,15 @@
     "windows": {
       "wix": { "upgradeCode": "9edb2399-2bd5-5b0c-a8fa-279971dbd365" }
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEMyOUI2RDNENEY0Mjk5OTgKUldTWW1VSlBQVzJid252QmpOakp6cFpSNndMa2FiaytHaFQwUVZjZzZyT3Y1OFV0NUdaZUp5NVUK",
+      "endpoints": ["https://github.com/soluna/koharu/releases/download/dev-latest/latest.json"],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

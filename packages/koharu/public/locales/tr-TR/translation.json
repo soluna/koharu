@@ -975,17 +975,24 @@
   },
   "updater": {
     "available": {
-      "description": "Koharu <strong>{{version}}</strong> yüklenmeye hazır",
+      "description": "Koharu {{current}} → <strong>{{version}}</strong>",
       "title": "Güncelleme mevcut"
     },
+    "blocked": "Güncellemeden önce projeyi kapatın ve tüm görevlerin bitmesini bekleyin.",
     "close": "Kapat",
     "downloading": {
       "subtitle": "Koharu {{version}}",
       "title": "Güncelleme indiriliyor…"
     },
     "error": {
-      "description": "Güncelleme sırasında bir hata oluştu",
+      "check": "Geçerli sürüm bilgileri alınamadı.",
+      "download": "Güncelleme indirilemedi veya doğrulanamadı.",
+      "install": "Kurulum veya yeniden başlatma tamamlanamadı.",
       "title": "Güncelleme başarısız"
+    },
+    "install": "Yükle ve yeniden başlat",
+    "installing": {
+      "title": "Güncelleme yükleniyor…"
     },
     "later": "Daha sonra",
     "latest": {
@@ -993,8 +1000,12 @@
       "title": "Güncelleme yok"
     },
     "noNotes": "Sürüm notu sağlanmadı.",
+    "ready": {
+      "title": "İndirme doğrulandı"
+    },
+    "releasePage": "Sürümleri gör",
     "retry": "Tekrar dene",
-    "update": "Güncelle"
+    "update": "Güncellemeyi indir"
   },
   "window": {
     "close": "Kapat",

@@ -975,17 +975,24 @@
   },
   "updater": {
     "available": {
-      "description": "Koharu <strong>{{version}}</strong> 已准备好安装",
+      "description": "Koharu {{current}} → <strong>{{version}}</strong>",
       "title": "有可用更新"
     },
+    "blocked": "请先关闭项目并等待所有任务完成，再进行更新。",
     "close": "关闭",
     "downloading": {
       "subtitle": "Koharu {{version}}",
       "title": "正在下载更新…"
     },
     "error": {
-      "description": "更新过程中出现问题",
+      "check": "无法获取有效的版本信息。",
+      "download": "更新包下载或校验失败。",
+      "install": "未能完成安装或重启。",
       "title": "更新失败"
+    },
+    "install": "安装并重启",
+    "installing": {
+      "title": "正在安装更新…"
     },
     "later": "稍后",
     "latest": {
@@ -993,8 +1000,12 @@
       "title": "没有可用更新"
     },
     "noNotes": "未提供发行说明。",
+    "ready": {
+      "title": "下载完成，校验通过"
+    },
+    "releasePage": "查看发布页",
     "retry": "重试",
-    "update": "更新"
+    "update": "下载更新"
   },
   "window": {
     "close": "关闭",

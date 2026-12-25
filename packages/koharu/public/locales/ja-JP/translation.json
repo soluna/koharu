@@ -975,17 +975,24 @@
   },
   "updater": {
     "available": {
-      "description": "Koharu <strong>{{version}}</strong> をインストールできます",
+      "description": "Koharu {{current}} → <strong>{{version}}</strong>",
       "title": "アップデートが利用可能"
     },
+    "blocked": "プロジェクトを閉じて、すべてのタスクが完了してから更新してください。",
     "close": "閉じる",
     "downloading": {
       "subtitle": "Koharu {{version}}",
       "title": "アップデートをダウンロード中…"
     },
     "error": {
-      "description": "アップデート中に問題が発生しました",
+      "check": "有効なリリース情報を取得できませんでした。",
+      "download": "更新のダウンロードまたは検証に失敗しました。",
+      "install": "インストールまたは再起動を完了できませんでした。",
       "title": "アップデートに失敗しました"
+    },
+    "install": "インストールして再起動",
+    "installing": {
+      "title": "更新をインストール中…"
     },
     "later": "後で",
     "latest": {
@@ -993,8 +1000,12 @@
       "title": "アップデートはありません"
     },
     "noNotes": "リリースノートはありません。",
+    "ready": {
+      "title": "ダウンロードの検証が完了しました"
+    },
+    "releasePage": "リリースを見る",
     "retry": "再試行",
-    "update": "更新"
+    "update": "更新をダウンロード"
   },
   "window": {
     "close": "閉じる",

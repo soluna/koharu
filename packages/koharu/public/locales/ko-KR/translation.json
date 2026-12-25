@@ -975,17 +975,24 @@
   },
   "updater": {
     "available": {
-      "description": "코하루 <strong>{{version}}</strong>을(를) 설치할 수 있습니다",
+      "description": "Koharu {{current}} → <strong>{{version}}</strong>",
       "title": "업데이트 사용 가능"
     },
+    "blocked": "프로젝트를 닫고 모든 작업이 끝난 후 업데이트하세요.",
     "close": "닫기",
     "downloading": {
       "subtitle": "코하루 {{version}}",
       "title": "업데이트 다운로드 중…"
     },
     "error": {
-      "description": "업데이트 중 문제가 발생했습니다",
+      "check": "올바른 릴리스 정보를 가져올 수 없습니다.",
+      "download": "업데이트를 다운로드하거나 검증할 수 없습니다.",
+      "install": "설치 또는 재시작을 완료할 수 없습니다.",
       "title": "업데이트 실패"
+    },
+    "install": "설치 후 다시 시작",
+    "installing": {
+      "title": "업데이트 설치 중…"
     },
     "later": "나중에",
     "latest": {
@@ -993,8 +1000,12 @@
       "title": "업데이트 없음"
     },
     "noNotes": "릴리스 노트가 제공되지 않았습니다.",
+    "ready": {
+      "title": "다운로드 검증 완료"
+    },
+    "releasePage": "릴리스 보기",
     "retry": "다시 시도",
-    "update": "업데이트"
+    "update": "업데이트 다운로드"
   },
   "window": {
     "close": "닫기",

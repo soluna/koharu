@@ -975,17 +975,24 @@
   },
   "updater": {
     "available": {
-      "description": "Koharu <strong>{{version}}</strong> is ready to install",
+      "description": "Koharu {{current}} → <strong>{{version}}</strong>",
       "title": "Update available"
     },
+    "blocked": "Close the project and wait for all tasks to finish before updating.",
     "close": "Close",
     "downloading": {
       "subtitle": "Koharu {{version}}",
       "title": "Downloading update…"
     },
     "error": {
-      "description": "Something went wrong while updating",
+      "check": "Could not retrieve valid release information.",
+      "download": "Could not download or verify the update.",
+      "install": "Could not complete installation or restart.",
       "title": "Update failed"
+    },
+    "install": "Install and restart",
+    "installing": {
+      "title": "Installing update…"
     },
     "later": "Later",
     "latest": {
@@ -993,8 +1000,12 @@
       "title": "You’re up to date"
     },
     "noNotes": "No release notes provided.",
+    "ready": {
+      "title": "Download verified"
+    },
+    "releasePage": "View releases",
     "retry": "Retry",
-    "update": "Update"
+    "update": "Download update"
   },
   "window": {
     "close": "Close",

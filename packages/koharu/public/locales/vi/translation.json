@@ -975,17 +975,24 @@
   },
   "updater": {
     "available": {
-      "description": "Koharu <strong>{{version}}</strong> đã sẵn sàng để cài đặt",
+      "description": "Koharu {{current}} → <strong>{{version}}</strong>",
       "title": "Có bản cập nhật"
     },
+    "blocked": "Đóng dự án và chờ mọi tác vụ hoàn tất trước khi cập nhật.",
     "close": "Đóng",
     "downloading": {
       "subtitle": "Koharu {{version}}",
       "title": "Đang tải bản cập nhật…"
     },
     "error": {
-      "description": "Đã xảy ra lỗi khi cập nhật",
+      "check": "Không lấy được thông tin bản phát hành hợp lệ.",
+      "download": "Không thể tải xuống hoặc xác minh bản cập nhật.",
+      "install": "Không thể hoàn tất cài đặt hoặc khởi động lại.",
       "title": "Cập nhật thất bại"
+    },
+    "install": "Cài đặt và khởi động lại",
+    "installing": {
+      "title": "Đang cài đặt bản cập nhật…"
     },
     "later": "Để sau",
     "latest": {
@@ -993,8 +1000,12 @@
       "title": "Bạn đang dùng bản mới nhất"
     },
     "noNotes": "Không có ghi chú phát hành.",
+    "ready": {
+      "title": "Đã xác minh bản tải xuống"
+    },
+    "releasePage": "Xem bản phát hành",
     "retry": "Thử lại",
-    "update": "Cập nhật"
+    "update": "Tải bản cập nhật"
   },
   "window": {
     "close": "Đóng",
