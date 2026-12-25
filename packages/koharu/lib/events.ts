@@ -109,7 +109,7 @@ function receiveProject({ name, keep_chat }: ProjectEvent): void {
     }
     store.selectLayers([])
     // A chapter loads only into the project that's open.
-    useKoharuStore.setState({ loading: null })
+    useKoharuStore.setState({ loading: null, comparison: 'edited', peek: null })
     queryClient.removeQueries({ queryKey: thumbnailKey })
     queryClient.removeQueries({ queryKey: ['project-translation-profile'] })
   }

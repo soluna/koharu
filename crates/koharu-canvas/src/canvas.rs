@@ -26,7 +26,7 @@ use ui_events::pointer::{
 use vello_gpu::peniko::Color;
 
 use crate::{
-    Brush, Camera, Colors, Effect, Grid, Stamp, Story, Tool, Wand,
+    Brush, Camera, Colors, Comparison, Effect, Grid, Stamp, Story, Tool, Wand,
     area::{Area, Mode},
     control::{Control, REACH},
     draw::{Target, color, overlay::Overlay},
@@ -84,7 +84,6 @@ pub struct Canvas {
     stamp: Stamp,
     grid: Grid,
     story: Story,
-    original: bool,
     /// Story's numbers laid out, by number and whether it's a sound
     /// effect's, until the colours change.
     numbers: RefCell<HashMap<(usize, bool), Label>>,
@@ -134,7 +133,7 @@ struct Look {
     brush: Brush,
     grid: Grid,
     story: Story,
-    original: bool,
+    comparison: Comparison,
     selection: Vec<LayerId>,
     hover: Option<LayerId>,
     anchors: Vec<usize>,
@@ -170,7 +169,6 @@ impl Canvas {
             stamp: Stamp::default(),
             grid: Grid::default(),
             story: Story::default(),
-            original: false,
             numbers: RefCell::new(HashMap::new()),
             marks: RefCell::new(HashMap::new()),
             selection: Selection::default(),
@@ -271,9 +269,14 @@ impl Canvas {
         self.story = story;
     }
 
-    /// Whether the page shows its scan alone, without its layers.
-    pub fn set_original(&mut self, original: bool) {
-        self.original = original;
+    /// A gesture belongs to the pane where it started.
+    pub fn set_comparison(&mut self, comparison: Comparison) {
+        if self.view.comparison() != comparison {
+            self.cancel();
+            self.pointer = None;
+            self.selection.set_hover(None);
+            self.view.set_comparison(comparison);
+        }
     }
 
     pub fn camera(&self) -> TranslateScale {
@@ -371,7 +374,7 @@ impl Canvas {
     /// Moves the selection `by` page pixels with the Move tool, as an arrow
     /// key does; nothing with another tool. Returns the edit.
     pub fn nudge(&mut self, by: Vec2) -> Vec<Effect> {
-        if self.tool != Tool::Select {
+        if self.tool != Tool::Select || self.view.comparison() == Comparison::Original {
             return Vec::new();
         }
         let effects = self
@@ -572,7 +575,7 @@ impl Canvas {
     /// released, its repeats included, so a held key never reaches the host
     /// halfway.
     pub fn key(&mut self, event: &KeyboardEvent) -> anyhow::Result<Option<Vec<Effect>>> {
-        if self.facing.is_some() {
+        if self.facing.is_some() || self.view.comparison() == Comparison::Original {
             return Ok(None);
         }
         if let Some(typing) = &mut self.typing {
@@ -668,6 +671,12 @@ impl Canvas {
     pub fn cursor(&self) -> Option<CursorIcon> {
         if let Some(active) = &self.gesture {
             return active.gesture.cursor();
+        }
+        if self
+            .pointer
+            .is_some_and(|sample| self.view.on_original(sample.screen))
+        {
+            return Some(CursorIcon::Grab);
         }
         if self
             .pointer
@@ -832,6 +841,21 @@ impl Canvas {
             // One gesture at a time: a second pointer waits.
             Some(_) => return Ok(Vec::new()),
             None => {}
+        }
+        // The scan takes navigation gestures only, even over a selected layer or while typing.
+        // Keep the unwrapped screen position throughout a drag crossing the divider.
+        if self.view.on_original(sample.screen) {
+            if matches!(
+                button,
+                Some(PointerButton::Primary | PointerButton::Auxiliary)
+            ) {
+                self.gesture = Some(Active {
+                    pointer,
+                    button,
+                    gesture: Gesture::Pan(Pan::new(sample, &self.view)),
+                });
+            }
+            return Ok(Vec::new());
         }
         if self.view.on_ruler(sample.screen) {
             return Ok(Vec::new());
@@ -1010,7 +1034,10 @@ impl Canvas {
                 // tool's move drops it.
                 if idle {
                     let hover = match (self.tool, self.context()) {
-                        (Tool::Select, Some(cx)) if !self.view.on_ruler(last.screen) => {
+                        (Tool::Select, Some(cx))
+                            if !self.view.on_ruler(last.screen)
+                                && !self.view.on_original(last.screen) =>
+                        {
                             tools::select::hover(&cx, last.page)
                         }
                         _ => None,
@@ -1104,7 +1131,7 @@ impl Canvas {
     /// lost, and returns the texture; `None` when nothing changed or the
     /// viewport is empty.
     pub fn draw(&mut self) -> anyhow::Result<Option<&wgpu::Texture>> {
-        let size = self.view.size();
+        let size = self.view.viewport().size();
         let (width, height) = (size.width as u32, size.height as u32);
         if width == 0 || height == 0 {
             return Ok(None);
@@ -1122,9 +1149,33 @@ impl Canvas {
         }
         let gpu = Gpu::get()?;
         let mut drawing = gpu.drawing(width as u16, height as u16);
-        self.base(&mut drawing);
-        self.page(&mut drawing)?;
-        self.overlay(&mut drawing)?;
+        let pane = self.view.size().to_rect();
+        let split = look.comparison == Comparison::Split;
+        if look.comparison != Comparison::Original {
+            if split {
+                drawing.scene.push_clip_rect(&pane);
+            }
+            self.base(&mut drawing, pane, self.view.to_screen());
+            self.page(&mut drawing)?;
+            self.overlay(&mut drawing, look.pointer)?;
+            if split {
+                drawing.scene.pop_clip();
+            }
+        }
+        // The same frame owns the decoded scan, including the region of a long strip this
+        // page shows. Only the edited pane gets layers, typing and tool overlays.
+        if look.comparison != Comparison::Edited {
+            let x = if split { pane.width() } else { 0.0 };
+            let clip = Rect::new(x, 0.0, size.width, size.height);
+            let map = Affine::translate((x, 0.0)) * self.view.to_screen();
+            drawing.scene.set_transform(Affine::IDENTITY);
+            drawing.scene.push_clip_rect(&clip);
+            self.base(&mut drawing, clip, map);
+            if let Some(scan) = self.snapshot.as_ref().and_then(|s| s.frame().background()) {
+                scan.cropped().paint(map, clip, &mut drawing)?;
+            }
+            drawing.scene.pop_clip();
+        }
         let target = match self.target.take() {
             Some(target) if sized => target,
             _ => Target::new(&gpu, width, height)?,
@@ -1162,7 +1213,7 @@ impl Canvas {
             brush: self.brush,
             grid: self.grid,
             story: self.story,
-            original: self.original,
+            comparison: self.view.comparison(),
             selection: self.selection.ids().to_vec(),
             hover: self.selection.hover(),
             anchors: self.selection.anchors().to_vec(),
@@ -1170,7 +1221,8 @@ impl Canvas {
             pointer: self
                 .pointer
                 .filter(|_| self.ringed() || self.view.ruler().is_some())
-                .map(|sample| sample.screen),
+                .map(|sample| sample.screen)
+                .filter(|&at| !self.view.on_original(at)),
             gesture: gesture.map_or(GestureLook::None, Gesture::look),
             typing: self
                 .typing
@@ -1181,12 +1233,12 @@ impl Canvas {
 
     /// The workspace around the page, and the page's white, a spread's
     /// both pages' as one sheet.
-    fn base(&self, drawing: &mut Drawing) {
+    fn base(&self, drawing: &mut Drawing, pane: Rect, map: Affine) {
         let scene = &mut drawing.scene;
         scene.set_transform(Affine::IDENTITY);
         scene.set_paint(color(self.colors.workspace));
-        scene.fill_rect(&self.view.size().to_rect());
-        scene.set_transform(self.view.to_screen());
+        scene.fill_rect(&pane);
+        scene.set_transform(map);
         scene.set_paint(Color::WHITE);
         scene.fill_rect(&self.page_size().to_rect());
     }
@@ -1224,7 +1276,7 @@ impl Canvas {
     /// The overlay: the grid, Story's frames and numbers, the gesture's
     /// preview, then the selection's outlines and handles, following a drag,
     /// the hover, the brush's ring, and over everything the rulers.
-    fn overlay(&self, drawing: &mut Drawing) -> anyhow::Result<()> {
+    fn overlay(&self, drawing: &mut Drawing, pointer: Option<Point>) -> anyhow::Result<()> {
         if self.facing.is_some() {
             return Ok(());
         }
@@ -1350,12 +1402,11 @@ impl Canvas {
             }
         }
         if self.ringed()
-            && let Some(sample) = self.pointer
+            && let Some(at) = pointer
         {
-            overlay.ring(sample.screen, self.brush.diameter);
+            overlay.ring(at, self.brush.diameter);
         }
         if let Some(breadth) = self.view.ruler() {
-            let pointer = self.pointer.map(|sample| sample.screen);
             overlay.rulers(breadth, &mut self.marks.borrow_mut(), pointer)?;
         }
         Ok(())
@@ -1437,17 +1488,11 @@ impl Canvas {
             .as_ref()
             .and_then(Typing::target)
             .map(|layer| snapshot.frame().without(&[layer]));
-        let scan = snapshot.frame().background().filter(|_| self.original);
-        let scan = scan.map(|scan| scan.cropped());
         let under = self
             .gesture
             .as_ref()
             .and_then(|active| active.gesture.under());
-        let frame = scan
-            .as_ref()
-            .or(under)
-            .or(typed.as_ref())
-            .unwrap_or(snapshot.frame());
+        let frame = under.or(typed.as_ref()).unwrap_or(snapshot.frame());
         let (place, facing) = self.places();
         let viewport = self.view.size().to_rect();
         frame.paint(

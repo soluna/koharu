@@ -19,7 +19,7 @@ use ui_events::{
 };
 
 use crate::{
-    Brush, Canvas, CharKey, Colors, Effect, Grid, Notice, RubyEdit, Stamp, Tool, Wand,
+    Brush, Canvas, CharKey, Colors, Comparison, Effect, Grid, Notice, RubyEdit, Stamp, Tool, Wand,
     control::Resize,
 };
 
@@ -119,20 +119,28 @@ fn a_page_shows_where_the_camera_puts_it() {
     assert_eq!(at(350, 250), [0, 0, 255, 255]);
 }
 
-/// Showing the original draws the scan alone, and leaves the page as it was.
-#[test]
-fn the_original_shows_the_scan_without_the_layers() {
-    let Some(mut fixture) = unscaled_of((200, 200), red_square()) else {
-        return;
-    };
+/// A red layer over the blue bottom half of a strip. The green half is a different page.
+fn scanned_page() -> Option<Fixture> {
+    let mut fixture = unscaled_of((200, 200), red_square())?;
     let mut scan = Vec::new();
-    RgbImage::from_pixel(200, 200, Rgb([0, 0, 255]))
-        .write_to(&mut Cursor::new(&mut scan), ImageFormat::Png)
-        .expect("a PNG");
+    RgbImage::from_fn(200, 400, |_, y| {
+        if y < 200 {
+            Rgb([0, 255, 0])
+        } else {
+            Rgb([0, 0, 255])
+        }
+    })
+    .write_to(&mut Cursor::new(&mut scan), ImageFormat::Png)
+    .expect("a PNG");
     let background = Background {
         file: Hash::of(&scan),
         visible: true,
-        region: None,
+        region: Some(koharu_scene::Rect {
+            x: 0,
+            y: 200,
+            width: 200,
+            height: 200,
+        }),
     };
     let ops = vec![
         Op::AddFile { bytes: scan },
@@ -150,17 +158,90 @@ fn the_original_shows_the_scan_without_the_layers() {
         })
         .expect("a scan");
     fixture.render();
-    for (original, square) in [
-        (false, [255, 0, 0, 255]),
-        (true, [0, 0, 255, 255]),
-        (false, [255, 0, 0, 255]),
+    Some(fixture)
+}
+
+#[test]
+fn the_original_shows_the_scan_without_the_layers() {
+    let Some(mut fixture) = scanned_page() else {
+        return;
+    };
+    for (comparison, square) in [
+        (Comparison::Edited, [255, 0, 0, 255]),
+        (Comparison::Original, [0, 0, 255, 255]),
+        (Comparison::Edited, [255, 0, 0, 255]),
     ] {
-        fixture.canvas.set_original(original);
+        fixture.canvas.set_comparison(comparison);
         assert!(fixture.canvas.draw().expect("a draw").is_some());
         let snapshot = fixture.canvas.snapshot().expect("pixels");
         assert_eq!(snapshot.get_pixel(75, 75).0, square);
         assert_eq!(snapshot.get_pixel(25, 25).0, [0, 0, 255, 255]);
     }
+    fixture.canvas.set_comparison(Comparison::Original);
+    let effects = fixture
+        .canvas
+        .input(down((75.0, 75.0), Modifiers::default()))
+        .expect("input");
+    assert!(selections(&effects).is_empty(), "picked a hidden layer");
+}
+
+#[test]
+fn the_original_beside_the_edit_shares_its_camera_but_takes_no_edits() {
+    let Some(mut fixture) = scanned_page() else {
+        return;
+    };
+    let canvas = &mut fixture.canvas;
+    canvas.set_viewport(Rect::new(0.0, 0.0, 400.0, 200.0), 1.0);
+    canvas.set_comparison(Comparison::Split);
+    canvas.fit();
+    canvas.draw().expect("split");
+    let pixels = canvas.snapshot().expect("pixels");
+    assert_eq!(pixels.get_pixel(75, 75).0, [255, 0, 0, 255]);
+    assert_eq!(pixels.get_pixel(275, 75).0, [0, 0, 255, 255]);
+
+    // A zoom over the scan keeps the same page point still in both panes.
+    canvas
+        .input(scroll(
+            (275.0, 75.0),
+            ScrollDelta::LineDelta(0.0, -1.0),
+            CONTROL,
+        ))
+        .expect("zoom");
+    let point = Point::new(75.0, 75.0);
+    assert!((canvas.camera() * point).distance(point) < 1e-9);
+    canvas.set_tool(Tool::Draw);
+    let mut effects = canvas
+        .input(down((275.0, 75.0), Modifiers::default()))
+        .expect("press");
+    effects.extend(canvas.input(drag(1, (295.0, 90.0))).expect("drag"));
+    effects.extend(canvas.input(up(1, (295.0, 90.0))).expect("release"));
+    assert!(
+        effects
+            .iter()
+            .all(|effect| matches!(effect, Effect::Camera(_)))
+    );
+    assert!((canvas.camera() * point).distance(Point::new(95.0, 90.0)) < 1e-9);
+    canvas.draw().expect("panned");
+    let pixels = canvas.snapshot().expect("pixels");
+    assert_eq!(pixels.get_pixel(95, 90).0, [255, 0, 0, 255]);
+    assert_eq!(pixels.get_pixel(295, 90).0, [0, 0, 255, 255]);
+    // Hovering the scan next to the seam must not draw half a brush ring on the edit.
+    canvas.input(drag(1, (201.0, 90.0))).expect("hover");
+    assert!(canvas.draw().expect("unchanged").is_none());
+    let centre = canvas.camera().inverse() * Point::new(100.0, 100.0);
+    canvas.set_comparison(Comparison::Edited);
+    assert!((canvas.camera() * centre).distance(Point::new(200.0, 100.0)) < 1e-9);
+
+    // A click without a drag must not turn off Fit when returning to the wider view.
+    canvas.set_viewport(Rect::new(0.0, 0.0, 400.0, 400.0), 1.0);
+    canvas.set_comparison(Comparison::Split);
+    canvas.fit();
+    canvas
+        .input(down((275.0, 175.0), Modifiers::default()))
+        .expect("press");
+    canvas.input(up(1, (275.0, 175.0))).expect("release");
+    canvas.set_comparison(Comparison::Edited);
+    assert_eq!(canvas.camera().scale, 2.0);
 }
 
 /// A shape of `width`×`height` at `(x, y)`, drawn in order at `index`,

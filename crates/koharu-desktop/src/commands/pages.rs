@@ -51,30 +51,6 @@ pub async fn get_page_thumbnail(app: State<'_, Arc<App>>, page: PageId) -> Resul
     .await??)
 }
 
-/// The file `page` was imported from, as its bytes.
-///
-/// The comparison view reads it as a reference beside the translation and never
-/// draws it into a rendered or exported frame, so the stored blob comes back
-/// verbatim: not decoded, resized, or re-encoded.
-#[tauri::command]
-#[specta::specta]
-pub async fn get_page_source_image(app: State<'_, Arc<App>>, page: PageId) -> Result<Bytes> {
-    let app = Arc::clone(&app);
-    Ok(
-        tokio::task::spawn_blocking(move || -> anyhow::Result<Bytes> {
-            let session = app.session()?;
-            let session = session.lock();
-            let project = session.project();
-            let background = project
-                .page(page)?
-                .background
-                .with_context(|| format!("page {page} has no source image"))?;
-            Ok(Bytes(session.file(&background.file)?))
-        })
-        .await??,
-    )
-}
-
 /// The page the canvas shows.
 #[tauri::command]
 #[specta::specta]

@@ -28,7 +28,7 @@ import {
 } from '@/lib/queries'
 import { applyDefaultStyles, deleteSelection } from '@/lib/scene'
 import { useKeyboard, type Shortcut } from '@/lib/shortcuts'
-import { useKoharuStore } from '@/lib/store'
+import { useComparison, useKoharuStore } from '@/lib/store'
 import { commands, type ExportFormat, type ImageFormat, type PageId } from '@koharu/ipc/protocol'
 import {
   AlertDialog,
@@ -90,8 +90,7 @@ export function TitleBar() {
   const page = project ? (pageQuery.data ?? null) : null
   const pageNumber = page ? pages.findIndex((candidate) => candidate.id === page.id) + 1 : 0
   const history = project?.history
-  const original = useKoharuStore((state) => state.original)
-  const setOriginal = useKoharuStore((state) => state.setOriginal)
+  const { comparison, setComparison, canCompare, canShowOriginal } = useComparison(page)
   const rulers = useKoharuStore((state) => state.rulers)
   const setRulers = useKoharuStore((state) => state.setRulers)
   const grid = useKoharuStore((state) => state.grid)
@@ -295,7 +294,9 @@ export function TitleBar() {
               </MenubarItem>
               <MenubarItem
                 disabled={
-                  covered || removableLayers(page?.layers ?? [], selectedLayers).length === 0
+                  covered ||
+                  comparison === 'original' ||
+                  removableLayers(page?.layers ?? [], selectedLayers).length === 0
                 }
                 variant='destructive'
                 onClick={() => send(deleteSelection, selectedLayers, page?.layers ?? [])}
@@ -332,13 +333,21 @@ export function TitleBar() {
                 <KeyShortcut shortcut='actualSize' />
               </MenubarItem>
               <MenubarCheckboxItem
-                disabled={covered || !page}
-                checked={original}
-                onCheckedChange={setOriginal}
+                disabled={covered || !canShowOriginal}
+                checked={comparison === 'original'}
+                onCheckedChange={(checked) => setComparison(checked ? 'original' : 'edited')}
                 closeOnClick
               >
                 {t('menu.original')}
                 <KeyShortcut shortcut='original' />
+              </MenubarCheckboxItem>
+              <MenubarCheckboxItem
+                disabled={covered || !canCompare}
+                checked={comparison === 'split'}
+                onCheckedChange={(checked) => setComparison(checked ? 'split' : 'edited')}
+                closeOnClick
+              >
+                {t('canvas.compareView')}
               </MenubarCheckboxItem>
               <MenubarSeparator />
               <MenubarCheckboxItem

@@ -268,6 +268,9 @@ export type Colors = {
   ruler_ink: Rgba
 }
 
+/**  A split keeps the editing tools on the left and shows the same area of the scan on the right. */
+export type Comparison = 'edited' | 'original' | 'split'
+
 /**
  *  A layer's kind and what that kind holds. In JSON its fields sit beside the
  *  layer's own, tagged by `kind`.
@@ -1796,11 +1799,6 @@ export const commands = {
     runner('get_page_thumbnail', (options) =>
       invoke<ArrayBuffer>('get_page_thumbnail', { page }, options),
     ),
-  /** The file `page` was imported from, as its bytes. The comparison view reads it as a reference beside the translation and never draws it into a rendered or exported frame, so the stored blob comes back verbatim: not decoded, resized, or re-encoded. */
-  getPageSourceImage: (page: PageId) =>
-    runner('get_page_source_image', (options) =>
-      invoke<ArrayBuffer>('get_page_source_image', { page }, options),
-    ),
   /** Runs `stages` on `target`; each run's events go out as `pipeline`. */
   runPipeline: (target: Target, stages: Stage[]) =>
     runner('run_pipeline', (options) => invoke<RunId>('run_pipeline', { target, stages }, options)),
@@ -1975,9 +1973,9 @@ export const commands = {
   /** Whether the Story panel shows, and the text whose entry the pointer is on, which the canvas numbers and outlines. */
   setStory: (story: Story) =>
     runner('set_story', (options) => invoke<null>('set_story', { story }, options)),
-  /** Whether the page shows its scan alone, as Lightroom's Before view shows a photo without its edits. */
-  setOriginal: (original: boolean) =>
-    runner('set_original', (options) => invoke<null>('set_original', { original }, options)),
+  /** Shows the edited page, its original scan, or both side by side. */
+  setComparison: (comparison: Comparison) =>
+    runner('set_comparison', (options) => invoke<null>('set_comparison', { comparison }, options)),
   /** Whether the rulers show along the canvas's top and left, as Photoshop's View → Rulers. */
   setRulers: (rulers: boolean) =>
     runner('set_rulers', (options) => invoke<null>('set_rulers', { rulers }, options)),

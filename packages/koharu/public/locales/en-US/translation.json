@@ -44,14 +44,15 @@
     "working": "Working..."
   },
   "canvas": {
-    "compareView": "Compare with source",
+    "compareView": "Compare with original",
+    "editedArtwork": "Edited",
     "empty": "Select a page to begin.",
     "moveBar": "Move bar",
     "notice": {
       "clone_needs_source": "{{alt}}-click a clean spot to copy from.",
       "eraser_needs_raster": "Select a raster layer to erase."
     },
-    "sourceArtwork": "Original artwork",
+    "sourceArtwork": "Original",
     "unpinBar": "Unpin bar"
   },
   "colorPicker": {

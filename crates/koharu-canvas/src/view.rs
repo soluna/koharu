@@ -5,7 +5,7 @@
 //! here, and nowhere else.
 
 use kurbo::{Affine, Point, Rect, Size, TranslateScale, Vec2};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 use ui_events::{
     keyboard::Modifiers,
@@ -21,6 +21,16 @@ const OVERLAP: f64 = 100.0;
 /// The rulers' breadth along the viewport's top and left, in
 /// device-independent pixels.
 const RULER: f64 = 16.0;
+
+/// A split keeps the editing tools on the left and shows the same area of the scan on the right.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum Comparison {
+    #[default]
+    Edited,
+    Original,
+    Split,
+}
 
 /// A pointer event's place, as the canvas uses it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,6 +65,7 @@ pub struct Camera {
 pub(crate) struct View {
     /// Where the canvas sits in the window, in physical pixels.
     viewport: Rect,
+    comparison: Comparison,
     /// Physical pixels to a device-independent one.
     scale: f64,
     camera: TranslateScale,
@@ -75,6 +86,7 @@ impl Default for View {
     fn default() -> Self {
         Self {
             viewport: Rect::ZERO,
+            comparison: Comparison::Edited,
             scale: 1.0,
             camera: TranslateScale::default(),
             turn: 0.0,
@@ -91,12 +103,38 @@ impl View {
         if viewport == self.viewport && scale == self.scale {
             return false;
         }
+        let previous = self.area();
         self.viewport = viewport;
         self.scale = scale;
+        self.reframe(previous);
+        true
+    }
+
+    pub fn comparison(&self) -> Comparison {
+        self.comparison
+    }
+
+    pub fn set_comparison(&mut self, comparison: Comparison) {
+        let previous = self.area();
+        self.comparison = comparison;
+        self.reframe(previous);
+    }
+
+    /// A fitted page follows the pane. Otherwise keep the same page point under its centre.
+    fn reframe(&mut self, previous: Rect) {
         if self.fitted {
             self.fit();
+        } else if !self.viewport.is_zero_area() && !previous.is_zero_area() {
+            self.camera = self.clamped(self.camera + (self.middle() - previous.center()));
         }
-        true
+    }
+
+    pub fn on_original(&self, screen: Point) -> bool {
+        match self.comparison {
+            Comparison::Edited => false,
+            Comparison::Original => true,
+            Comparison::Split => screen.x >= self.size().width,
+        }
     }
 
     /// The shown page's size; `refit` for another page.
@@ -217,7 +255,10 @@ impl View {
 
     /// The camera zoomed by `factor` about `at` in the viewport, which
     /// stays where it is, within the zoom's range.
-    pub fn zoomed(&self, at: Point, factor: f64) -> TranslateScale {
+    pub fn zoomed(&self, mut at: Point, factor: f64) -> TranslateScale {
+        if self.comparison == Comparison::Split && self.on_original(at) {
+            at.x -= self.size().width;
+        }
         let zoom = (self.camera.scale * factor).clamp(ZOOM.0, ZOOM.1);
         TranslateScale::from_scale_about(zoom / self.camera.scale, self.unturned(at)) * self.camera
     }
@@ -273,8 +314,13 @@ impl View {
         self.turning() * Affine::from(self.camera)
     }
 
+    /// The camera and the editor's overlays use one pane, even in a two-pane texture.
     pub fn size(&self) -> Size {
-        self.viewport.size()
+        let mut size = self.viewport.size();
+        if self.comparison == Comparison::Split {
+            size.width = (size.width * 0.5).floor();
+        }
+        size
     }
 
     /// Where the canvas sits in the window, in physical pixels.

@@ -22,4 +22,4 @@ pub use kurbo::{Point, Rect, Size, TranslateScale, Vec2};
 pub use settings::{Brush, Colors, Grid, Stamp, Story, Tool, Wand};
 pub use snapshot::Snapshot;
 pub use typing::{CharKey, RubyBase, RubyEdit, Typed};
-pub use view::Camera;
+pub use view::{Camera, Comparison};

@@ -4,7 +4,9 @@
 use std::{io::Cursor, sync::Arc};
 
 use image::ImageFormat;
-use koharu_canvas::{Brush, Colors, Grid, Rect, RubyEdit, Stamp, Story, Tool, Vec2, Wand};
+use koharu_canvas::{
+    Brush, Colors, Comparison, Grid, Rect, RubyEdit, Stamp, Story, Tool, Vec2, Wand,
+};
 use koharu_scene::{CharStyle, LayerId};
 use serde::Deserialize;
 use specta::Type;
@@ -73,12 +75,11 @@ pub fn set_story(app: State<'_, Arc<App>>, story: Story) {
     app.screen.set_story(story);
 }
 
-/// Whether the page shows its scan alone, as Lightroom's Before view shows a
-/// photo without its edits.
+/// Shows the edited page, its original scan, or both side by side.
 #[tauri::command]
 #[specta::specta]
-pub fn set_original(app: State<'_, Arc<App>>, original: bool) {
-    app.screen.set_original(original);
+pub fn set_comparison(app: State<'_, Arc<App>>, comparison: Comparison) {
+    app.screen.set_comparison(comparison);
 }
 
 /// Whether the rulers show along the canvas's top and left, as Photoshop's

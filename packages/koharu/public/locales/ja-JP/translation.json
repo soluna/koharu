@@ -44,14 +44,15 @@
     "working": "作業中…"
   },
   "canvas": {
-    "compareView": "原作と比較",
+    "compareView": "元画像と比較",
+    "editedArtwork": "編集後",
     "empty": "ページを選択して開始します。",
     "moveBar": "バーを移動",
     "notice": {
       "clone_needs_source": "{{alt}}+クリックでコピー元のきれいな場所を指定してください。",
       "eraser_needs_raster": "消去するにはラスターレイヤーを選択してください。"
     },
-    "sourceArtwork": "元の画像",
+    "sourceArtwork": "元画像",
     "unpinBar": "バーの固定を解除"
   },
   "colorPicker": {

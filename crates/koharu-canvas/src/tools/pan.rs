@@ -42,7 +42,9 @@ impl Pan {
     pub fn moved(&self, view: &View, samples: &[Sample]) -> Vec<Effect> {
         samples
             .last()
-            .map(|last| Effect::Camera(self.camera + (view.unturned(last.screen) - self.from)))
+            .map(|last| self.camera + (view.unturned(last.screen) - self.from))
+            .filter(|camera| camera.translation != view.camera().translation)
+            .map(Effect::Camera)
             .into_iter()
             .collect()
     }
@@ -91,7 +93,7 @@ pub(crate) fn wheel(cx: &Context, sample: Sample, delta: ScrollDelta) -> Vec<Eff
     let pixels = delta.to_pixel_delta((line, line).into(), (page.width, page.height).into());
     let delta = Vec2::new(pixels.x, pixels.y);
     let modifiers = sample.modifiers;
-    if modifiers.alt() && cx.tool.is_brush() {
+    if modifiers.alt() && cx.tool.is_brush() && !cx.view.on_original(sample.screen) {
         if delta.y == 0.0 {
             return Vec::new();
         }

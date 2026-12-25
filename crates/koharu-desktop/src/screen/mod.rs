@@ -32,8 +32,8 @@ use anyhow::{Context as _, Result};
 use image::{DynamicImage, RgbaImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use indoc::indoc;
 use koharu_canvas::{
-    Brush, Camera, Canvas, Colors, Effect, Facing, Grid, Rect, RubyEdit, Snapshot, Stamp, Story,
-    Tool, Typed, Vec2, Wand,
+    Brush, Camera, Canvas, Colors, Comparison, Effect, Facing, Grid, Rect, RubyEdit, Snapshot,
+    Stamp, Story, Tool, Typed, Vec2, Wand,
 };
 use koharu_renderer::Gpu;
 use koharu_scene::{Bounds, CharStyle, LayerId, PageId};
@@ -332,11 +332,11 @@ impl Screen {
         });
     }
 
-    pub fn set_original(&self, original: bool) {
+    pub fn set_comparison(&self, comparison: Comparison) {
         self.change(move |main| {
-            main.settings.original = original;
+            main.settings.comparison = comparison;
             if let Some(canvas) = &mut main.canvas {
-                canvas.set_original(original);
+                canvas.set_comparison(comparison);
             }
         });
     }
@@ -556,7 +556,7 @@ struct Settings {
     stamp: Stamp,
     colors: Colors,
     story: Story,
-    original: bool,
+    comparison: Comparison,
     rulers: bool,
     grid: Grid,
 }
@@ -613,7 +613,7 @@ impl Main {
             canvas.set_stamp(settings.stamp);
             canvas.set_colors(settings.colors);
             canvas.set_story(settings.story);
-            canvas.set_original(settings.original);
+            canvas.set_comparison(settings.comparison);
             canvas.set_rulers(settings.rulers);
             canvas.set_grid(settings.grid);
             canvas

@@ -44,7 +44,8 @@
     "working": "Đang thực hiện…"
   },
   "canvas": {
-    "compareView": "So sánh với bản gốc",
+    "compareView": "So sánh với ảnh gốc",
+    "editedArtwork": "Ảnh đã sửa",
     "empty": "Chọn một trang để bắt đầu.",
     "moveBar": "Di chuyển thanh",
     "notice": {

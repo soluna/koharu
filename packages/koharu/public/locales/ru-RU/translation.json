@@ -45,13 +45,14 @@
   },
   "canvas": {
     "compareView": "Сравнить с оригиналом",
+    "editedArtwork": "После правки",
     "empty": "Выберите страницу, чтобы начать.",
     "moveBar": "Переместить панель",
     "notice": {
       "clone_needs_source": "Щёлкните с {{alt}} по чистому месту, чтобы копировать оттуда.",
       "eraser_needs_raster": "Выберите растровый слой, чтобы стирать."
     },
-    "sourceArtwork": "Исходное изображение",
+    "sourceArtwork": "Оригинал",
     "unpinBar": "Открепить панель"
   },
   "colorPicker": {

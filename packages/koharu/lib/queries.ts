@@ -188,20 +188,6 @@ export function usePage(enabled = true) {
   return useQuery({ ...pageQuery, enabled })
 }
 
-/** The scan the page was imported from, as the file's own bytes. The comparison view shows it
- * beside the canvas as a read-only reference, so it is read once and kept. */
-export function useSourceImage(page: PageId | undefined) {
-  return useQuery({
-    queryKey: ['source-image', page],
-    queryFn: async () => new Uint8Array(await commands.getPageSourceImage(page!)),
-    enabled: Boolean(page),
-    // A page a project was built from without a scan has none, which is not worth retrying.
-    retry: false,
-    staleTime: Number.POSITIVE_INFINITY,
-    notifyOnChangeProps: ['data'],
-  })
-}
-
 /** A page with its layers, and its texts in the scene's reading order, as Story lists them. */
 export function usePageStory(page: PageId, enabled = true) {
   return useQuery({

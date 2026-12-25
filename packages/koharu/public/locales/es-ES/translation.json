@@ -45,13 +45,14 @@
   },
   "canvas": {
     "compareView": "Comparar con el original",
+    "editedArtwork": "Editado",
     "empty": "Selecciona una página para empezar.",
     "moveBar": "Mover la barra",
     "notice": {
       "clone_needs_source": "Haz clic con {{alt}} en una zona limpia para copiarla.",
       "eraser_needs_raster": "Selecciona una capa ráster para borrar."
     },
-    "sourceArtwork": "Imagen original",
+    "sourceArtwork": "Original",
     "unpinBar": "Desfijar la barra"
   },
   "colorPicker": {

@@ -6,10 +6,12 @@ import { persist } from 'zustand/middleware'
 import type { Keys } from '@/lib/shortcuts'
 import type {
   Bounds,
+  Comparison,
   Grid,
   LayerId,
   Loading,
   McpStatus,
+  Page,
   PageId,
   PipelineEvent,
   RunId,
@@ -106,10 +108,9 @@ interface KoharuStore {
   settingsOpen: boolean
   /** The tab Settings opens on. */
   settingsTab: string
-  /** Whether the canvas shows the page's scan alone. */
-  original: boolean
-  /** Whether the page's scan shows beside the canvas, as a comparison reference. */
-  compareView: boolean
+  comparison: Comparison
+  /** Only while the shortcut is held. An explicit choice supersedes it. */
+  peek: Comparison | null
   /** Whether the canvas shows its rulers, as Photoshop's View → Rulers. */
   rulers: boolean
   /** The grid over the page, and whether a drag snaps to it. */
@@ -136,9 +137,7 @@ interface KoharuStore {
   setProcessingScope: (scope: PipelineScope) => void
   setProcessingStages: (stages: Stage[]) => void
   setSettingsOpen: (open: boolean, tab?: string) => void
-  setOriginal: (original: boolean) => void
-  setCompareView: (compareView: boolean) => void
-  toggleCompareView: () => void
+  setComparison: (comparison: Comparison) => void
   setRulers: (rulers: boolean) => void
   setGrid: (grid: Partial<Grid>) => void
   setCanvasColor: (color: CanvasColor) => void
@@ -184,8 +183,8 @@ export const useKoharuStore = create<KoharuStore>()(
       processingStages: [...pipelineStages],
       settingsOpen: false,
       settingsTab: 'appearance',
-      original: false,
-      compareView: false,
+      comparison: 'edited',
+      peek: null,
       rulers: false,
       grid: { shown: false, snap: true, every: 100, subdivisions: 4 },
       canvasColor: 'default',
@@ -203,9 +202,7 @@ export const useKoharuStore = create<KoharuStore>()(
       setProcessingStages: (processingStages) => set({ processingStages }),
       setSettingsOpen: (settingsOpen, settingsTab = 'appearance') =>
         set({ settingsOpen, settingsTab }),
-      setOriginal: (original) => set({ original }),
-      setCompareView: (compareView) => set({ compareView }),
-      toggleCompareView: () => set((state) => ({ compareView: !state.compareView })),
+      setComparison: (comparison) => set({ comparison, peek: null }),
       setRulers: (rulers) => set({ rulers }),
       setGrid: (grid) => set((state) => ({ grid: { ...state.grid, ...grid } })),
       setCanvasColor: (canvasColor) => set({ canvasColor }),
@@ -270,6 +267,16 @@ export const useKoharuStore = create<KoharuStore>()(
     },
   ),
 )
+
+/** A page made without a scan has nothing to compare. Keep the choice for the next scan. */
+export function useComparison(page: Page | null | undefined) {
+  const canCompare = Boolean(page?.background)
+  const typing = useKoharuStore((state) => state.typing !== null)
+  const choice = useKoharuStore((state) => state.peek ?? state.comparison)
+  const comparison = canCompare && !(typing && choice === 'original') ? choice : 'edited'
+  const setComparison = useKoharuStore((state) => state.setComparison)
+  return { comparison, setComparison, canCompare, canShowOriginal: canCompare && !typing }
+}
 
 /** Every run's events so far, as the editor loads. */
 export function receiveRuns(events: PipelineEvent[]): void {

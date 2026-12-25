@@ -44,14 +44,15 @@
     "working": "正在工作…"
   },
   "canvas": {
-    "compareView": "與原文對比",
+    "compareView": "原圖比較",
+    "editedArtwork": "編輯結果",
     "empty": "請選擇頁面以開始。",
     "moveBar": "移動工具列",
     "notice": {
       "clone_needs_source": "請按住 {{alt}} 點按一處乾淨的地方，作為仿製來源。",
       "eraser_needs_raster": "請先選擇點陣圖層再擦除。"
     },
-    "sourceArtwork": "原始圖像",
+    "sourceArtwork": "原圖",
     "unpinBar": "取消固定工具列"
   },
   "colorPicker": {

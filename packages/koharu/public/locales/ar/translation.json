@@ -45,13 +45,14 @@
   },
   "canvas": {
     "compareView": "قارن مع الأصل",
+    "editedArtwork": "بعد التعديل",
     "empty": "اختر صفحة للبدء.",
     "moveBar": "نقل الشريط",
     "notice": {
       "clone_needs_source": "انقر مع {{alt}} على موضع نظيف للنسخ منه.",
       "eraser_needs_raster": "حدد طبقة نقطية للمسح."
     },
-    "sourceArtwork": "الصورة الأصلية",
+    "sourceArtwork": "الأصل",
     "unpinBar": "إلغاء تثبيت الشريط"
   },
   "colorPicker": {

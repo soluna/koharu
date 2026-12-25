@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, type RefObject } from 'react'
+import { Activity, useEffect, useRef, type RefObject } from 'react'
 import { useHotkeys } from 'react-hotkeys-hook'
 import { useTranslation } from 'react-i18next'
 
@@ -16,8 +16,9 @@ import { allLayers } from '@/lib/document'
 import { send, usePage, usePaste, useProject } from '@/lib/queries'
 import { deleteSelection } from '@/lib/scene'
 import { pressesSpace, toolKeys, useShortcut } from '@/lib/shortcuts'
-import { useKoharuStore, type CanvasTool } from '@/lib/store'
+import { useComparison, useKoharuStore, type CanvasTool } from '@/lib/store'
 import { commands, type Rgba } from '@koharu/ipc/protocol'
+import { cn } from '@koharu/ui/lib/utils'
 
 /** A menu bar's button keeps the focus after its menu closes, and react-hotkeys-hook skips its
  * `menuitem` role as it skips a field's. A shortcut on a key the button doesn't use works there,
@@ -123,12 +124,12 @@ export function CanvasWorkspace() {
     [panel, storyHover],
   )
 
-  // The reader draws its pages on the same canvas, as they are.
-  const original = useKoharuStore((state) => state.original)
-  useEffect(() => {
-    send(commands.setOriginal, original)
-    return () => send(commands.setOriginal, false)
-  }, [original])
+  const { comparison, setComparison, canShowOriginal } = useComparison(page)
+  const split = comparison === 'split'
+  const original = comparison === 'original'
+  useEffect(() => send(commands.setComparison, comparison), [comparison])
+  // The reader uses this canvas too.
+  useEffect(() => () => send(commands.setComparison, 'edited'), [])
   const rulers = useKoharuStore((state) => state.rulers)
   useEffect(() => {
     send(commands.setRulers, rulers)
@@ -195,7 +196,7 @@ export function CanvasWorkspace() {
 
   // Photoshop's shortcuts, which leave a focused field's or control's keys to it.
   const selectedLayers = useKoharuStore((state) => state.selectedLayers)
-  const { selectLayers, setOriginal, setRulers, setGrid, setTool } = useKoharuStore.getState()
+  const { selectLayers, setRulers, setGrid, setTool } = useKoharuStore.getState()
   const paste = usePaste()
   useShortcut('undo', () => send(commands.undo), command)
   useShortcut('redo', () => send(commands.redo), command)
@@ -206,28 +207,36 @@ export function CanvasWorkspace() {
   useShortcut('actualSize', () => send(commands.setZoom, 1), command)
   useShortcut('zoomIn', () => zoomStep(1), command)
   useShortcut('zoomOut', () => zoomStep(-1), command)
-  // Held, the key shows the original until it's let go, and a quick press switches it.
-  const comparing = useRef(false)
+  // A tap keeps the other view. A hold, lost focus or leaving the page restores the view
+  // the key found, including a side-by-side comparison.
+  const comparing = useRef<{ code: string; start: number } | null>(null)
+  useEffect(() => {
+    const release = (event?: KeyboardEvent) => {
+      const press = comparing.current
+      if (!press || (event && event.code !== press.code)) return
+      comparing.current = null
+      const { peek } = useKoharuStore.getState()
+      if (!peek) return
+      if (event && performance.now() - press.start < 300) setComparison(peek)
+      else useKoharuStore.setState({ peek: null })
+    }
+    const cancel = () => release()
+    window.addEventListener('keyup', release, true)
+    window.addEventListener('blur', cancel)
+    return () => {
+      window.removeEventListener('keyup', release, true)
+      window.removeEventListener('blur', cancel)
+      cancel()
+    }
+  }, [page?.id, canShowOriginal, setComparison])
   useShortcut(
     'original',
-    (_, { code }) => {
-      // A held key repeats.
-      if (comparing.current) return
-      comparing.current = true
-      setOriginal(true)
-      const pressed = performance.now()
-      const release = (event: Event) => {
-        if (event instanceof KeyboardEvent && event.code !== code) return
-        window.removeEventListener('keyup', release, true)
-        window.removeEventListener('blur', release)
-        comparing.current = false
-        setOriginal(performance.now() - pressed < 300 && !original)
-      }
-      window.addEventListener('keyup', release, true)
-      // A window that loses the focus mid-hold never hears the key let go.
-      window.addEventListener('blur', release)
+    (_, { code, repeat, isComposing }) => {
+      if (repeat || isComposing || comparing.current) return
+      comparing.current = { code, start: performance.now() }
+      useKoharuStore.setState({ peek: original ? 'edited' : 'original' })
     },
-    command,
+    { ...command, enabled: canShowOriginal },
   )
   useShortcut('rulers', () => setRulers(!rulers), command)
   useShortcut('grid', () => setGrid({ shown: !grid.shown }), command)
@@ -237,7 +246,11 @@ export function CanvasWorkspace() {
   const deleteLayers = () => {
     if (selectedLayers.length) send(deleteSelection, selectedLayers, page?.layers ?? [])
   }
-  const deleting = { ...besideMenus, preventDefault: () => selectedLayers.length > 0 }
+  const deleting = {
+    ...besideMenus,
+    enabled: !original,
+    preventDefault: () => selectedLayers.length > 0,
+  }
   useShortcut('delete', deleteLayers, deleting)
   useHotkeys('backspace', deleteLayers, deleting)
   // Photoshop's Move tool nudges the selection a pixel, and ten with Shift; the canvas moves what
@@ -250,7 +263,7 @@ export function CanvasWorkspace() {
       send(commands.nudge, dx * distance, dy * distance)
     },
     {
-      enabled: tool === 'select' && selectedLayers.length > 0,
+      enabled: !original && tool === 'select' && selectedLayers.length > 0,
       preventDefault: true,
       ignoreEventWhen: (event) => event.defaultPrevented,
     },
@@ -259,6 +272,10 @@ export function CanvasWorkspace() {
     'escape',
     () => {
       colorSampling?.cancel()
+      if (comparison !== 'edited' || comparing.current) {
+        setComparison('edited')
+        return
+      }
       selectLayers([])
     },
     besideMenus,
@@ -312,22 +329,44 @@ export function CanvasWorkspace() {
     <main className='relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-tl-2xl'>
       <CanvasCommandBar />
       <div className='relative flex min-h-0 min-w-0 flex-1'>
-        <ToolBar />
-        <div
-          ref={surface}
-          data-testid='canvas-viewport'
-          // Clipped, never scrolled: a focused control past its edge would scroll it, and every
-          // overlay with it, off the canvas the overlays sit on.
-          className='relative min-h-0 min-w-0 flex-1 overflow-clip'
-        >
-          {page && <TypeBar />}
-          {page && <FillBar />}
-          {page && <HistoryWindow />}
-          {empty && (
-            <div className='pointer-events-none absolute inset-0 grid place-items-center'>
-              <p className='text-[12px] text-muted-foreground'>{t('canvas.empty')}</p>
+        {!original && <ToolBar />}
+        {split && (
+          <div
+            className={cn('shrink-0 bg-[var(--surface-canvas)]', rulers ? 'w-[84px]' : 'w-[68px]')}
+          />
+        )}
+        <div className='flex min-h-0 min-w-0 flex-1 flex-col'>
+          {split && (
+            <div className='flex h-6 shrink-0 border-b border-border/80 bg-[var(--surface-toolbar)] text-center text-[11px] leading-6'>
+              <span className='flex-1 truncate font-medium'>{t('canvas.editedArtwork')}</span>
+              <span className='flex-1 truncate border-l border-border text-muted-foreground'>
+                {t('canvas.sourceArtwork')}
+              </span>
             </div>
           )}
+          <div
+            ref={surface}
+            data-testid='canvas-viewport'
+            // Clipped, never scrolled: a focused control past its edge would scroll it, and every
+            // overlay with it, off the canvas the overlays sit on.
+            className='relative min-h-0 min-w-0 flex-1 overflow-clip'
+          >
+            {split && (
+              <div className='pointer-events-none absolute inset-y-0 left-1/2 w-px bg-border' />
+            )}
+            {page && (
+              <Activity mode={original ? 'hidden' : 'visible'}>
+                <TypeBar />
+                <FillBar />
+              </Activity>
+            )}
+            {page && <HistoryWindow />}
+            {empty && (
+              <div className='pointer-events-none absolute inset-0 grid place-items-center'>
+                <p className='text-[12px] text-muted-foreground'>{t('canvas.empty')}</p>
+              </div>
+            )}
+          </div>
         </div>
       </div>
       <StatusBar onZoomChange={(zoom) => send(commands.setZoom, zoom)} />
