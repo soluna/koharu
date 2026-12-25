@@ -2,7 +2,7 @@
 
 Koharu's agent and the tools it works with.
 
-The nine shared tools work on one open project through scene queries and edits,
+The thirteen shared tools work on one open project through scene queries and edits,
 pipeline runs and the renderer. The desktop app adds project lifecycle, import,
 export and fork-specific translation tools for both the built-in Agent and MCP.
 References to established products are under [Sources](#sources).
@@ -21,12 +21,16 @@ The scene and the pipeline know nothing of tools.
 | `get_project` | the pages in order, each with how many blocks it has and how many are translated | yes |
 | `get_page` | a page's size, its scan, and its layers nested in reading order: panels, balloons, and blocks, each block with its source and translation | yes |
 | `get_layer` | one layer with all its values, and what's inside it as `get_page` answers it | yes |
-| `edit` | the scene's ops, applied as one undo step under a label, or not at all | no |
+| `get_texts` | visible story text across pages, filterable by pages, substring query, or untranslated blocks | yes |
+| `edit` | the scene's ops, applied as one undo step under a label, or previewed against `preview_page` without committing | no |
 | `run` | starts a pipeline run on the project, some pages, some blocks, or a painted area, and answers its id at once | no |
-| `wait` | waits up to 30 seconds for a run to end, and answers what it told so far | yes |
+| `wait` | waits up to 30 seconds for a run to end, or summarizes all runs when `run` is omitted | yes |
 | `stop` | stops every run, running and queued; what they finished stays | no |
 | `unload` | unloads every model the pipeline loaded once the GPU's current work ends, as Edit → Unload Models does; a later run loads what it needs again | no |
-| `view` | the page as the editor draws it, or its scan alone, whole or a region of it, as a JPEG 1,280 pixels on its longer side | yes |
+| `view` | the page as the editor draws it (`rendered`), its scan alone (`original`), artwork with cleanup but no text layers (`unlettered`), side-by-side `compare` (`original` \| `unlettered` \| `rendered`), or a block's raw mask in pink over the scan (`mask`), whole or a region of it, as a JPEG 1,280 pixels on its longer side | yes |
+| `review_page` | inspects block roles, masks, cleanup, rendered type sizes, missing glyphs, overflow, out-of-page lines, and possible line overlaps | yes |
+| `review_project` | summarizes per-page readiness, recognition, translation, cleanup, flags, and overlaps across the project or selected pages | yes |
+| `relayout` | re-runs placement on selected pages or blocks as one undo step without changing text or calling models | no |
 
 - **Schemas** inline every subschema, because some providers refuse one that
   refers to definitions, and name no meta-schema, which a model has no use
@@ -86,7 +90,6 @@ The desktop toolset adds operations owned by `koharu-desktop`:
 | `preview_glossary_apply` | previews glossary replacements |
 | `apply_glossary` | commits glossary replacements as one edit |
 | `normalize_chinese_punctuation` | normalizes punctuation on one page or every page |
-| `relayout_page` | repositions writable translated blocks on one page |
 | `get_mcp_status` | reports MCP startup, running address, or startup error |
 
 Both entry points use the same desktop toolset. Each call resolves its project
@@ -107,7 +110,7 @@ follow the Agent between projects. Manual and external switches reset it.
 | stopping | dropping a run stops it; an edit already applying finishes whole | |
 | after | the conversation keeps the run's messages, so the next request continues it | |
 
-`edit`, `import`, glossary mutations, punctuation normalization, relayout, and
+`edit`, `import`, glossary mutations, punctuation normalization, relayout, `view`, and
 `run` accept an optional `expected_revision`. Koharu checks it while holding the
 scene session lock and refuses a stale operation without writing. For a run,
 this applies to queueing. Profile saves can guard the scene revision while the

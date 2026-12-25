@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use koharu_scene::{PageId, ProjectId};
+use koharu_scene::{LayerId, PageId, ProjectId};
 use parking_lot::RwLock;
 use petgraph::{Direction::Incoming, stable_graph::NodeIndex};
 use tokio::{
@@ -93,7 +93,7 @@ pub(crate) struct Scheduler {
     runs: Vec<Run>,
     /// A permit for each page in flight, which its task holds.
     ahead: Arc<Semaphore>,
-    tasks: JoinSet<anyhow::Result<()>>,
+    tasks: JoinSet<anyhow::Result<Vec<LayerId>>>,
     running: HashMap<task::Id, Running>,
     conversations: Conversations,
     /// When the models no setting uses leave: `KEEP` after a run last ended.
@@ -178,7 +178,7 @@ impl Scheduler {
         }
     }
 
-    fn done(&mut self, joined: Result<(task::Id, anyhow::Result<()>), JoinError>) {
+    fn done(&mut self, joined: Result<(task::Id, anyhow::Result<Vec<LayerId>>), JoinError>) {
         let (id, result) = joined.unwrap_or_else(|error| (error.id(), Err(error.into())));
         let task = self
             .running
@@ -186,11 +186,11 @@ impl Scheduler {
             .expect("every task is recorded when it starts");
         let runs = self.runs.len();
         match result {
-            Ok(()) => self.leave(&task, None),
+            Ok(replacements) => self.leave(&task, None, &replacements),
             Err(error) => {
                 let reason = format!("{} failed: {error:#}", task.stage);
                 match error.is::<Failed>() {
-                    true => self.leave(&task, Some(&reason)),
+                    true => self.leave(&task, Some(&reason), &[]),
                     false => self.fail(&task, &reason),
                 }
             }
@@ -202,11 +202,11 @@ impl Scheduler {
 
     /// `task`'s jobs leave their runs, finished or failed for `reason`, and a
     /// run ends with its last.
-    fn leave(&mut self, task: &Running, reason: Option<&str>) {
+    fn leave(&mut self, task: &Running, reason: Option<&str>, replacements: &[LayerId]) {
         for mut run in std::mem::take(&mut self.runs) {
             for &(id, job) in &task.jobs {
                 if id == run.id
-                    && let Some(Job { page, stage, .. }) = run.graph.remove_node(job)
+                    && let Some(Job { page, stage, .. }) = run.finish(job, replacements)
                 {
                     let run = id;
                     self.emit(match reason {

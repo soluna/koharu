@@ -20,6 +20,9 @@ use crate::{Area, stages::Member};
 /// Every block's mask, the fill tiers run, and the regions they left for the
 /// model.
 pub(super) fn blocks(member: &Member) -> Result<Option<Work>> {
+    if member.blocks.as_deref() == Some(&[]) {
+        return Ok(None);
+    }
     let Some((_, scan)) = member.scan()? else {
         return Ok(None);
     };

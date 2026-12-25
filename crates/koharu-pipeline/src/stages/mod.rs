@@ -226,13 +226,17 @@ pub(crate) struct Inputs {
     pub(crate) conversation: Option<OwnedMutexGuard<translate::Conversation>>,
 }
 
-/// Runs `task`'s stage; a stopped run's end isn't a failure.
-pub(crate) async fn run(task: Task, inputs: Inputs) -> anyhow::Result<()> {
+/// Returns the blocks a translation replaced for a dependent clean-up.
+pub(crate) async fn run(task: Task, inputs: Inputs) -> anyhow::Result<Vec<LayerId>> {
     let config = &inputs.config;
     let result = match task.stage {
-        Stage::Detect => detect::detect(&task, config).await,
-        Stage::Recognize => recognize::recognize(&task, config).await,
-        Stage::Inpaint => inpaint::inpaint(&task, config, inputs.area).await,
+        Stage::Detect => detect::detect(&task, config).await.map(|()| Vec::new()),
+        Stage::Recognize => recognize::recognize(&task, config)
+            .await
+            .map(|()| Vec::new()),
+        Stage::Inpaint => inpaint::inpaint(&task, config, inputs.area)
+            .await
+            .map(|()| Vec::new()),
         Stage::Translate => {
             let conversation = inputs
                 .conversation
@@ -241,7 +245,7 @@ pub(crate) async fn run(task: Task, inputs: Inputs) -> anyhow::Result<()> {
         }
     };
     match result {
-        Err(error) if error.is::<Stopped>() => Ok(()),
+        Err(error) if error.is::<Stopped>() => Ok(Vec::new()),
         result => result,
     }
 }

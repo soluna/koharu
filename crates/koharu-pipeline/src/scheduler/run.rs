@@ -1,8 +1,8 @@
 //! A run: what it works on, and its graph of jobs, a page's stage each, with
 //! an edge for what each needs: detection before the page's other stages,
-//! recognition before translation, and each page's translation before the
-//! next page's. A job is ready when nothing points at it, and a finished job
-//! leaves the graph.
+//! recognition before translation, and translation before its clean-up and
+//! the next page's translation. A job is ready when nothing points at it,
+//! and a finished job leaves the graph.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -169,6 +169,9 @@ impl Run {
                 }
             }
             if let Some(&translate) = jobs.get(&Stage::Translate) {
+                if let Some(&inpaint) = jobs.get(&Stage::Inpaint) {
+                    graph.add_edge(translate, inpaint, ());
+                }
                 if let Some(&recognize) = jobs.get(&Stage::Recognize) {
                     graph.add_edge(recognize, translate, ());
                 }
@@ -188,6 +191,20 @@ impl Run {
             cancel: CancellationToken::new(),
             _awake: keep_awake(),
         }
+    }
+
+    /// Only the blocks replaced by this turn may lose their original lettering.
+    /// An empty or failed turn leaves nothing to clean, even on a retranslation.
+    pub(super) fn finish(&mut self, job: NodeIndex, replacements: &[LayerId]) -> Option<Job> {
+        if self.graph[job].stage == Stage::Translate
+            && let Some(clean) = self
+                .graph
+                .neighbors(job)
+                .find(|&next| self.graph[next].stage == Stage::Inpaint)
+        {
+            self.graph[clean].blocks = Some(replacements.into());
+        }
+        self.graph.remove_node(job)
     }
 }
 
@@ -280,7 +297,38 @@ mod tests {
             .node_indices()
             .find(|&job| run.graph[job].index == index && run.graph[job].stage == stage)
             .expect("the job");
-        run.graph.remove_node(job);
+        run.finish(job, &[]);
+    }
+
+    #[test]
+    fn cleanup_receives_only_its_own_pages_replacements() -> anyhow::Result<()> {
+        let (_dir, session, _, block) = project()?;
+        let project = session.project();
+        let stages = stages(&[Stage::Inpaint, Stage::Translate]);
+        let plan = Plan::new(&project, &Target::Project, &stages)?;
+        let mut run = Run::new(
+            RunId(0),
+            Arc::new(Mutex::new(session)),
+            project.id(),
+            PipelineConfig::default(),
+            plan,
+            &stages,
+        );
+        assert_eq!(ready(&run), [(0, Stage::Translate)]);
+        finish(&mut run, 0, Stage::Translate);
+        assert_eq!(ready(&run), [(0, Stage::Inpaint), (1, Stage::Translate)]);
+        let next = run
+            .graph
+            .node_indices()
+            .find(|&job| run.graph[job].stage == Stage::Translate)
+            .unwrap();
+        assert!(run.graph[next].blocks.is_none());
+        run.finish(next, &[block]);
+        for job in run.graph.node_weights() {
+            let expected: &[LayerId] = if job.index == 0 { &[] } else { &[block] };
+            assert_eq!(job.blocks.as_deref(), Some(expected));
+        }
+        Ok(())
     }
 
     #[test]

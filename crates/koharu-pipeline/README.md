@@ -298,11 +298,13 @@ changing the model or the instructions, loses nothing.
   and one writing its result.
 - **Order.** A run is a graph of its pages' stages: detection before a page's
   other stages, recognition before its translation, and each page's translation
-  before the next page's. Runs on blocks or an area go first, then runs on
-  pages in the order they came, so an interactive run goes ahead at its next
-  model call. Recognition takes up to eight pages waiting for the same model at
-  once; PaddleOCR-VL, which takes longest, reads them one by one and writes each
-  as it's read.
+  before the next page's. When a run includes both translation and inpainting,
+  translation also runs before that page's clean-up so only blocks replaced in
+  that turn are cleaned; standalone inpainting cleans all selected masks. Runs on
+  blocks or an area go first, then runs on pages in the order they came, so an
+  interactive run goes ahead at its next model call. Recognition takes up to
+  eight pages waiting for the same model at once; PaddleOCR-VL, which takes
+  longest, reads them one by one and writes each as it's read.
 - **Failure.** A page the translation model blocks, can't fit, or answers with
   nothing it can take, fails alone: it's named with the reason, and the run goes
   on. Any other

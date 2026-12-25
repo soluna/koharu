@@ -8,7 +8,7 @@ An agent should be able to operate a Koharu project through a conversation. The 
 
 The project file remains the source of truth. Agent calls go through `koharu-scene::Session`, `Edit`, `Query`, `koharu-pipeline::Pipeline`, and the desktop application's `App` and `Library`. Agents must not edit the SQLite project file directly and must not drive the editor through browser automation.
 
-The Projects screen and editor share a single in-app Agent conversation. Both the in-app Agent and local MCP expose 25 tools. The in-app Agent can create a project and use it in the same request. Selecting a different model starts fresh model context. Manual and external switches end the in-app conversation. A project switch requested by that conversation preserves it.
+The Projects screen and editor share a single in-app Agent conversation. Both the in-app Agent and local MCP expose 28 tools. The in-app Agent can create a project and use it in the same request. Selecting a different model starts fresh model context. Manual and external switches end the in-app conversation. A project switch requested by that conversation preserves it.
 
 ## Five changes to maintain
 
@@ -50,7 +50,7 @@ Important seams are documented in the following files.
 
 ## Scenario catalogue
 
-This is the product scope, including proposed scenarios. Use the tool tables and phase checklist below for current availability. In particular, search across all story text currently requires reading pages. The history menu, gallery search, persistent provider configuration and a natural-language mask builder have no standalone Agent tools.
+This is the product scope, including proposed scenarios. Use the tool tables and phase checklist below for current availability. Cross-page story text search (`get_texts`) and layout edit previews (`edit.preview_page`) are available. The history menu, gallery search, persistent provider configuration and a natural-language mask builder have no standalone Agent tools.
 
 ### Project lifecycle
 
@@ -228,12 +228,16 @@ These remain owned by `koharu-agent`.
 | `get_project` | project outline and translation progress |
 | `get_page` | page tree, source, translation, and bounds |
 | `get_layer` | complete layer data |
-| `edit` | one transactional scene edit |
+| `get_texts` | search visible story texts across pages (filter by pages, substring query, or untranslated) |
+| `edit` | one transactional scene edit, or non-destructive preview via `preview_page` |
 | `run` | asynchronous pipeline request |
-| `wait` | run history for up to 30 seconds |
+| `wait` | run history for up to 30 seconds, or summary of all runs when `run` is omitted |
 | `stop` | stop all pipeline runs |
 | `unload` | release loaded models |
-| `view` | rendered or original page image |
+| `view` | rendered composite, original scan, unlettered artwork, side-by-side `compare`, or block mask overlay |
+| `review_page` | read-only inspection of block roles, masks, cleanup, type sizes, missing glyphs, overflow, and line overlaps |
+| `review_project` | batch per-page readiness, flags, and overlap summary (`only_flagged` optional) |
+| `relayout` | re-run placement on selected pages or blocks as one undo step |
 
 `edit` accepts an optional `expected_revision`. When supplied, Koharu checks it while holding the scene session lock and refuses the edit if another writer changed the project. `run` accepts the same guard.
 
@@ -241,7 +245,7 @@ These remain owned by `koharu-agent`.
 
 ### Desktop tools
 
-These are owned by `koharu-desktop` and are available in the built-in Agent and desktop MCP. The standalone `serve` example only has the nine shared project tools.
+These are owned by `koharu-desktop` and are available in the built-in Agent and desktop MCP. The standalone `serve` example only has the thirteen shared project tools.
 
 | Tool | Purpose |
 | --- | --- |
@@ -259,7 +263,6 @@ These are owned by `koharu-desktop` and are available in the built-in Agent and 
 | `preview_glossary_apply` | preview replacements |
 | `apply_glossary` | commit glossary replacements |
 | `normalize_chinese_punctuation` | commit punctuation changes |
-| `relayout_page` | commit current-preference layout changes |
 | `get_mcp_status` | report MCP startup, running address, or the startup error |
 
 ### Revisions and overrides
@@ -269,7 +272,8 @@ The project document, `get_open_project`, `get_project`, `get_page` and `get_lay
 | Operation | When the optional `expected_revision` is checked |
 | --- | --- |
 | `edit`, `import` | At commit, including after file decoding |
-| `preview_glossary_apply`, `apply_glossary`, `normalize_chinese_punctuation`, `relayout_page` | Before computing the change, including a no-op |
+| `view` | Before rendering the page or mask overlay |
+| `preview_glossary_apply`, `apply_glossary`, `normalize_chinese_punctuation`, `relayout` | Before computing the change, including a no-op |
 | `save_translation_profile` | Before writing the complete sidecar. Scene revisions do not track two competing sidecar saves. Read the current profile and preserve unrelated fields. |
 | `run` | Before planning and queueing. An accepted run does not lock the scene during inference. |
 
@@ -295,9 +299,9 @@ The full field list is `detector_model`, `detector_onomatopoeia`, `detector_styl
 | --- | --- |
 | `create_project`, `open_project`, `get_open_project` | `name`, `path`, `revision`, `project` with ID and page summaries. The current-project query returns null when closed. |
 | `edit`, `import` | Native scene `Change` with `revision`, created objects, page and layer changes, and history |
-| `apply_glossary`, `normalize_chinese_punctuation`, `relayout_page` | `project_id`, `revision`, `affected_pages`, `affected_layers`, `changed_layers`, `warnings` and the native `change` or null for no change |
+| `apply_glossary`, `normalize_chinese_punctuation`, `relayout` | `project_id`, `revision`, `affected_pages`, `affected_layers`, `changed_layers`, and the native `change` or null for no change (`warnings` on desktop helpers) |
 | `get_translation_profile`, `save_translation_profile` | Complete profile. This file lives outside the scene history. |
-| `run`, `wait` | Run ID and ordered pipeline events respectively |
+| `run`, `wait` | Run ID, ordered pipeline events, or run-summary object for recovery when `run` is omitted |
 | `export` | Output paths. Existing files at the target can be overwritten. |
 
 ## Implementation phases
@@ -407,7 +411,7 @@ save_translation_profile
 preview_glossary_apply
 apply_glossary
 normalize_chinese_punctuation
-relayout_page
+relayout
 export
 ```
 

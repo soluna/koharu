@@ -49,7 +49,6 @@ pub(crate) fn toolset() -> ToolSet {
     toolset.add_tool(PreviewGlossary);
     toolset.add_tool(ApplyGlossary);
     toolset.add_tool(NormalizePunctuation);
-    toolset.add_tool(RelayoutPage);
     toolset.add_tool(ListProjects);
     toolset.add_tool(CreateProject);
     toolset.add_tool(OpenProject);
@@ -356,14 +355,6 @@ struct EntriesArgs {
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct PageArgs {
-    page: PageId,
-    /// Refuse the operation when the project has changed since this revision.
-    expected_revision: Option<Revision>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 struct NormalizeArgs {
     /// The page to normalize. All pages are normalized when this is omitted.
     page: Option<PageId>,
@@ -504,26 +495,6 @@ impl Tool for NormalizePunctuation {
     async fn call(&self, c: &mut ToolContext, a: NormalizeArgs) -> ToolResult<Value> {
         on_project(c, a.expected_revision, move |session| {
             let change = super::translation::normalize_punctuation_edit(session, a.page)?;
-            Ok(change_output(session, change.map(|(change, _)| change)))
-        })
-        .await
-    }
-}
-struct RelayoutPage;
-impl Tool for RelayoutPage {
-    const NAME: &'static str = "relayout_page";
-    type Args = PageArgs;
-    type Output = Value;
-    type Error = ToolExecutionError;
-    fn description(&self) -> String {
-        "Relayout translated blocks on one page.".into()
-    }
-    fn parameters(&self) -> Value {
-        koharu_agent::schema::<PageArgs>()
-    }
-    async fn call(&self, c: &mut ToolContext, a: PageArgs) -> ToolResult<Value> {
-        on_project(c, a.expected_revision, move |session| {
-            let change = super::processing::relayout_edit(session, a.page)?;
             Ok(change_output(session, change.map(|(change, _)| change)))
         })
         .await

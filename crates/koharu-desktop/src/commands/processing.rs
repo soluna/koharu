@@ -14,7 +14,7 @@ pub(crate) fn relayout_edit(
     page: PageId,
 ) -> anyhow::Result<Option<(koharu_scene::Change, usize)>> {
     let default_target = koharu_config::get::<PipelineConfig>()?.translator.target;
-    let ops = koharu_pipeline::relayout_page(&session.project(), page, &default_target)?;
+    let ops = koharu_pipeline::relayout_page(&session.project(), page, None, &default_target)?;
     super::translation::apply_ops(session, "relayout_page", ops)
 }
 

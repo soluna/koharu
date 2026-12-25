@@ -246,7 +246,13 @@ impl Renderer {
     /// The picture of the layer or block part `layer`, cropped to what it
     /// paints; `None` when it paints nothing.
     pub(super) fn tiles(&self, session: &Session, layer: LayerId) -> Result<Option<Content>> {
-        self.retain(session.tiles_hash(layer)?, || {
+        let hash = match session.tiles_hash(layer) {
+            Ok(hash) => hash,
+            // A layer added in a previewed `Project` has no stored tiles in `session` yet.
+            Err(koharu_scene::Error::NotFound(_)) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        self.retain(hash, || {
             Ok(assemble(session.tiles(layer, None)?)?
                 .map(|pixels| Content::Pixels(Arc::new(pixels))))
         })

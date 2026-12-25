@@ -17,7 +17,7 @@ mod turn;
 
 use std::collections::HashMap;
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use base64::Engine as _;
 use icu_experimental::displaynames::{
     DisplayNamesOptions, DisplayNamesPreferences,
@@ -186,7 +186,7 @@ pub(crate) async fn translate(
     task: &Task,
     config: &PipelineConfig,
     mut conversation: OwnedMutexGuard<Conversation>,
-) -> Result<()> {
+) -> Result<Vec<LayerId>> {
     let member = &task.members[0];
     let translator = config.translator.clone();
     let (read, vision, target) = (member.clone(), translator.vision, translator.target.clone());
@@ -198,7 +198,7 @@ pub(crate) async fn translate(
     })
     .await??;
     let Some(page) = page else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let conversation = &mut *conversation;
     let model = match key(Stage::Translate, config) {
@@ -262,11 +262,16 @@ pub(crate) async fn translate(
         placed(&project, read.page, translated, &target)
     })
     .await??;
+    let replacements = translated
+        .iter()
+        .filter_map(|each| each.placed.as_ref().map(|_| each.block))
+        .collect();
     member
         .apply(Stage::Translate, move |session| {
             Ok(written(&session.project(), translated, &translator))
         })
-        .await
+        .await?;
+    Ok(replacements)
 }
 
 /// The page's texts the task works on, the page itself when the model sees
@@ -348,7 +353,8 @@ fn placed(
     let texts: Vec<(LayerId, String)> = translated
         .iter()
         .filter(|each| {
-            writable(project, each.block).is_some_and(|block| !unchanged(block, &each.text))
+            !each.text.trim().is_empty()
+                && writable(project, each.block).is_some_and(|block| !unchanged(block, &each.text))
         })
         .map(|each| (each.block, each.text.clone()))
         .collect();
@@ -406,32 +412,52 @@ fn written(project: &Project, translated: Vec<Translated>, config: &TranslatorCo
     ops
 }
 
-/// Re-runs placement on every writable, visible translated block of `page`
-/// using the current renderer config, without modifying text content or
-/// calling any model.
+/// Re-runs placement on every writable, visible translated block of `page` (or
+/// only `blocks` when specified) using the current renderer config, without
+/// modifying text content or calling any model.
 pub fn relayout_page(
     project: &Project,
     page: PageId,
+    blocks: Option<&[LayerId]>,
     default_target: &LanguageIdentifier,
 ) -> Result<Vec<Op>> {
     let config = koharu_config::get::<koharu_renderer::RendererConfig>().unwrap_or_default();
-    relayout_page_with_config(project, page, default_target, &config)
+    relayout_page_with_config(project, page, blocks, default_target, &config)
 }
 
 fn relayout_page_with_config(
     project: &Project,
     page: PageId,
+    blocks: Option<&[LayerId]>,
     default_target: &LanguageIdentifier,
     config: &koharu_renderer::RendererConfig,
 ) -> Result<Vec<Op>> {
+    let selected = if let Some(blocks) = blocks {
+        let mut set = std::collections::BTreeSet::new();
+        for &id in blocks {
+            if !matches!(project.layer(id)?.content, Content::Block(_)) {
+                bail!("layer {id} isn't a block");
+            }
+            if project.parent(id)?.0.id != page {
+                bail!("block {id} belongs to another page");
+            }
+            set.insert(id);
+        }
+        Some(set)
+    } else {
+        None
+    };
+
     fn collect<'p>(
         project: &'p Project,
         layers: &'p [Layer],
+        selected: Option<&std::collections::BTreeSet<LayerId>>,
         groups: &mut Vec<(LanguageIdentifier, Vec<(LayerId, String)>)>,
         default_target: &LanguageIdentifier,
     ) {
         for layer in layers.iter().filter(|layer| layer.visible) {
             if let Content::Block(block) = &layer.content
+                && selected.is_none_or(|ids| ids.contains(&layer.id))
                 && project.locked_at(layer.id).is_none()
                 && let Some(translation) = &block.translation
             {
@@ -451,7 +477,7 @@ fn relayout_page_with_config(
                     }
                 }
             }
-            collect(project, &layer.children, groups, default_target);
+            collect(project, &layer.children, selected, groups, default_target);
         }
     }
 
@@ -459,6 +485,7 @@ fn relayout_page_with_config(
     collect(
         project,
         &project.page(page)?.layers,
+        selected.as_ref(),
         &mut groups,
         default_target,
     );
@@ -647,6 +674,7 @@ mod tests {
         let ops = relayout_page_with_config(
             &project,
             page,
+            None,
             &langid!("en"),
             &koharu_renderer::RendererConfig::default(),
         )?;
@@ -655,6 +683,80 @@ mod tests {
             anyhow::bail!("expected UpdateLayer");
         };
         assert!(patch.pointer("/translation/content").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn relayout_page_can_target_selected_blocks_without_touching_others() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut session =
+            Session::create(dir.path().join("target.khr"), koharu_scene::Meta::default())?;
+        let block = |text: &str, x: f64| {
+            json!({
+                "kind": "block",
+                "source": {
+                    "content": "猫",
+                    "language": "ja",
+                    "frame": {"box": {"bounds": {"x": x, "y": 20.0, "width": 60.0, "height": 80.0}}},
+                },
+                "translation": {
+                    "content": text,
+                    "language": "en",
+                    "frame": {"box": {"bounds": {"x": x, "y": 20.0, "width": 60.0, "height": 80.0}}},
+                },
+            })
+        };
+        session.apply(Edit {
+            label: "seed".to_owned(),
+            ops: serde_json::from_value(json!([
+                {"op": "add_page", "id": "$p1", "index": 0, "size": {"width": 400, "height": 400}},
+                {"op": "add_page", "id": "$p2", "index": 1, "size": {"width": 400, "height": 400}},
+                {"op": "add_layer", "page": "$p1", "index": 0, "layer": block("Cat", 20.0)},
+                {"op": "add_layer", "page": "$p1", "index": 1, "layer": block("Dog", 120.0)},
+                {"op": "add_layer", "page": "$p1", "index": 2, "layer": {"kind": "group"}},
+                {"op": "add_layer", "page": "$p2", "index": 0, "layer": block("Fox", 20.0)},
+            ]))?,
+        })?;
+        let project = session.project();
+        let mut pages = project.pages();
+        let p1 = pages.next().context("p1")?;
+        let p2 = pages.next().context("p2")?;
+        let (block_a, group, other_page_block) =
+            (p1.layers[0].id, p1.layers[2].id, p2.layers[0].id);
+
+        let ops = relayout_page_with_config(
+            &project,
+            p1.id,
+            Some(&[block_a, block_a]),
+            &langid!("en"),
+            &koharu_renderer::RendererConfig::default(),
+        )?;
+        assert_eq!(ops.len(), 1);
+        let Op::UpdateLayer { layer, .. } = &ops[0] else {
+            anyhow::bail!("expected UpdateLayer");
+        };
+        assert_eq!(*layer, block_a.into());
+
+        assert!(
+            relayout_page_with_config(
+                &project,
+                p1.id,
+                Some(&[group]),
+                &langid!("en"),
+                &koharu_renderer::RendererConfig::default(),
+            )
+            .is_err()
+        );
+        assert!(
+            relayout_page_with_config(
+                &project,
+                p1.id,
+                Some(&[other_page_block]),
+                &langid!("en"),
+                &koharu_renderer::RendererConfig::default(),
+            )
+            .is_err()
+        );
         Ok(())
     }
 

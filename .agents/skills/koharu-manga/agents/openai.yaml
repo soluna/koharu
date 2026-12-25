@@ -1,0 +1,3 @@
+interface:
+  display_name: "Koharu Manga"
+  short_description: "Translate and review manga pages through Koharu MCP"
