@@ -23,12 +23,12 @@
 Never restart detection on a partially completed book. Run this exact read-only sequence first:
 
 1. Call `get_open_project` (desktop) and `get_project` to confirm project ID, page order and current `revision`.
-2. Call `wait` with `{}` to inspect every queued, active, completed or failed run in memory without blocking. Note any `failed` events even if a run ended with `outcome.kind: "done"`.
+2. Call `wait` with `{}` and check `project_id` against step 1. Only runs for the open project are returned. Let active work finish before planning overlapping changes. Note any `failed` events even if a run ended with `outcome.kind: "done"`.
 3. Call `review_project` with `{}` to classify every page:
-   - `fresh` — no visible blocks yet; safe for `detect` + `recognize`.
-   - `needs_recognition` — visible blocks with blank OCR; inspect crops before assuming recognition failed, then run `recognize` only on those blocks or pages.
-   - `in_progress` — recognized blocks with no translation or cleanup yet; proceed to terminology check and `translate`.
-   - `needs_review` — flagged blocks, missing glyphs, overlaps or cleanup/translation mismatches; inspect with `review_page` and `view(mode="compare")` before deciding whether to retry.
-   - `ready` — structurally clean; still require visual inspection before claiming visual acceptance.
-4. Resume only the unresolved stages using the fresh `revision` from step 1.
+   - `fresh` — no blocks, panels, balloons or text layers. Check the scan before running `detect` and `recognize`.
+   - `needs_recognition` — visible blocks need OCR. Inspect crops first and run `recognize` only on the unresolved block IDs.
+   - `in_progress` — one or more recognized blocks are still pending. This includes partially translated pages. Resolve only `pending` blocks, respecting locks, approved originals and annotations.
+   - `needs_review` — inspect flags, overlaps, hidden work and existing structure with `get_page` and `review_page`. Never redetect a page just because all blocks are hidden. Check the image with `view(mode="compare")` before deciding whether to retry.
+   - `ready` — all visible blocks are accounted for and the structural checks passed. Still check the images for missed regions, residual source text and damage to the art.
+4. Reread `get_project` after any active work ends. Resume only unresolved stages using the current `revision`.
 5. Remember that `wait({})` only reflects runs in the current server process. After a full app restart, rely on `review_project`, `get_page`, `get_layer` and `get_texts` to reconstruct state from the `.khr` file.

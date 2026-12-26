@@ -78,7 +78,7 @@ fn tiles_cover_what_was_painted() {
     // The tile hash follows the pixels, without decoding them, and undo brings
     // them back.
     let before = session.tiles(raster, None).expect("tiles");
-    let before_hash = session.tiles_hash(raster).expect("a hash");
+    let before_hash = session.project().tiles_hash(raster).expect("a hash");
     paint(
         &mut session,
         raster,
@@ -91,10 +91,16 @@ fn tiles_cover_what_was_painted() {
         .expect("tiles");
     assert_eq!(tiles.tiles.len(), 1);
     assert_eq!(&tiles.tiles[0].pixels[40 * 4..41 * 4], &[0, 255, 0, 255]);
-    assert_ne!(session.tiles_hash(raster).expect("a hash"), before_hash);
+    assert_ne!(
+        session.project().tiles_hash(raster).expect("a hash"),
+        before_hash
+    );
     session.undo().expect("undo");
     assert_eq!(session.tiles(raster, None).expect("tiles"), before);
-    assert_eq!(session.tiles_hash(raster).expect("a hash"), before_hash);
+    assert_eq!(
+        session.project().tiles_hash(raster).expect("a hash"),
+        before_hash
+    );
 
     // Transparent pixels drop their tiles; a duplicate copies tiles.
     paint(

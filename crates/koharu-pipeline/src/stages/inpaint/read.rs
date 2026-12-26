@@ -99,6 +99,7 @@ fn cleanups(
         cleanups.push(Cleanup {
             block: id,
             cleanup: block.cleanup.id,
+            visible: block.cleanup.visible,
             old: session.tiles(block.cleanup.id, None)?,
             rect,
             mask,

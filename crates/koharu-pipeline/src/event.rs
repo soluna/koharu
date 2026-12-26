@@ -3,13 +3,9 @@
 //! asked for so it continues that trace, and one for each page stage while
 //! it runs.
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
-use koharu_scene::PageId;
+use koharu_scene::{PageId, ProjectId};
 use parking_lot::Mutex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -86,10 +82,11 @@ pub enum Outcome {
 #[derive(Clone)]
 pub(crate) struct Events {
     sender: broadcast::Sender<Event>,
-    runs: Arc<Mutex<HashMap<RunId, Record>>>,
+    runs: Arc<Mutex<BTreeMap<RunId, Record>>>,
 }
 
 struct Record {
+    project: ProjectId,
     events: Vec<Event>,
     /// Whether the run ended, which a waiting history watches.
     ended: watch::Sender<bool>,
@@ -111,6 +108,20 @@ impl Events {
         self.sender.subscribe()
     }
 
+    pub(crate) fn queue(&self, project: ProjectId, run: RunId, steps: usize) {
+        self.runs.lock().insert(
+            run,
+            Record {
+                project,
+                events: Vec::new(),
+                ended: watch::channel(false).0,
+                span: None,
+                stages: BTreeMap::new(),
+            },
+        );
+        self.send(Event::Queued { run, steps });
+    }
+
     pub(crate) fn send(&self, event: Event) {
         let (Event::Queued { run, .. }
         | Event::Started { run, .. }
@@ -119,7 +130,7 @@ impl Events {
         | Event::Ended { run, .. }) = &event;
         {
             let mut runs = self.runs.lock();
-            let record = runs.entry(*run).or_insert_with(Record::new);
+            let record = runs.get_mut(run).expect("a run is queued before it starts");
             match &event {
                 // Sent by `Pipeline::run`, on its caller's thread.
                 Event::Queued { run, steps } => {
@@ -180,33 +191,33 @@ impl Events {
         let _ = self.sender.send(event);
     }
 
-    /// What every run told so far, run by run.
-    pub(crate) fn told(&self) -> Vec<Event> {
-        let runs = self.runs.lock();
-        let mut ids: Vec<RunId> = runs.keys().copied().collect();
-        ids.sort();
-        ids.into_iter()
-            .flat_map(|run| runs[&run].events.clone())
+    /// What this project's runs told so far, in run order.
+    pub(crate) fn told(&self, project: ProjectId) -> Vec<Event> {
+        self.runs
+            .lock()
+            .values()
+            .filter(|record| record.project == project)
+            .flat_map(|record| record.events.iter().cloned())
             .collect()
     }
 
     /// What `run` told so far, once it ended or `wait` is over; `None` for a
     /// run never asked for.
-    pub(crate) async fn history(&self, run: RunId, wait: Duration) -> Option<Vec<Event>> {
-        let mut ended = self.runs.lock().get(&run)?.ended.subscribe();
+    pub(crate) async fn history(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        wait: Duration,
+    ) -> Option<Vec<Event>> {
+        let mut ended = self
+            .runs
+            .lock()
+            .get(&run)
+            .filter(|record| record.project == project)?
+            .ended
+            .subscribe();
         // A run still going when the wait is over is told as it is.
         let _ = tokio::time::timeout(wait, ended.wait_for(|ended| *ended)).await;
         Some(self.runs.lock().get(&run)?.events.clone())
-    }
-}
-
-impl Record {
-    fn new() -> Self {
-        Self {
-            events: Vec::new(),
-            ended: watch::channel(false).0,
-            span: None,
-            stages: BTreeMap::new(),
-        }
     }
 }

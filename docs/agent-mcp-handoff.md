@@ -231,12 +231,12 @@ These remain owned by `koharu-agent`.
 | `get_texts` | search visible story texts across pages (filter by pages, substring query, or untranslated) |
 | `edit` | one transactional scene edit, or non-destructive preview via `preview_page` |
 | `run` | asynchronous pipeline request |
-| `wait` | run history for up to 30 seconds, or summary of all runs when `run` is omitted |
+| `wait` | run history for up to 30 seconds, or summary of the open project’s runs when `run` is omitted |
 | `stop` | stop all pipeline runs |
 | `unload` | release loaded models |
 | `view` | rendered composite, original scan, unlettered artwork, side-by-side `compare`, or block mask overlay |
 | `review_page` | read-only inspection of block roles, masks, cleanup, type sizes, missing glyphs, overflow, and line overlaps |
-| `review_project` | batch per-page readiness, flags, and overlap summary (`only_flagged` optional) |
+| `review_project` | per-page readiness, pending blocks, flags and overlaps. `only_flagged` excludes fresh and ready pages |
 | `relayout` | re-run placement on selected pages or blocks as one undo step |
 
 `edit` accepts an optional `expected_revision`. When supplied, Koharu checks it while holding the scene session lock and refuses the edit if another writer changed the project. `run` accepts the same guard.
@@ -301,7 +301,7 @@ The full field list is `detector_model`, `detector_onomatopoeia`, `detector_styl
 | `edit`, `import` | Native scene `Change` with `revision`, created objects, page and layer changes, and history |
 | `apply_glossary`, `normalize_chinese_punctuation`, `relayout` | `project_id`, `revision`, `affected_pages`, `affected_layers`, `changed_layers`, and the native `change` or null for no change (`warnings` on desktop helpers) |
 | `get_translation_profile`, `save_translation_profile` | Complete profile. This file lives outside the scene history. |
-| `run`, `wait` | Run ID, ordered pipeline events, or run-summary object for recovery when `run` is omitted |
+| `run`, `wait` | Run ID, ordered pipeline events, or `project_id`, `revision` and the current project’s `runs` when `run` is omitted |
 | `export` | Output paths. Existing files at the target can be overwritten. |
 
 ## Implementation phases

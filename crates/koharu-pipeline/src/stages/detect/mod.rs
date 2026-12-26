@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use koharu_ml::koharu_layout_highres::{Layout, Options, Typography};
 use koharu_ml::yuzumarker_font_detection::Kernel;
-use koharu_scene::{Content, Layer, Op, PageId, Project, locked_inside};
+use koharu_scene::{Content, Layer, Op, PageId, Project};
 use kurbo::Rect;
 use rayon::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
@@ -72,12 +72,23 @@ pub(crate) struct Detection {
     pub(crate) stroke: Option<f64>,
 }
 
+/// An all-hidden page is existing work. Redetecting its empty-looking scan
+/// would duplicate its panels and balloons even if every lettering was kept.
+fn all_hidden(project: &Project, page: PageId) -> bool {
+    project.blocks(page).is_ok_and(|blocks| {
+        !blocks.is_empty() && blocks.iter().all(|(id, _)| project.opacity_at(*id) == 0.0)
+    })
+}
+
 pub(crate) async fn detect(task: &Task, config: &PipelineConfig) -> anyhow::Result<()> {
     let member = &task.members[0];
     let read = member.clone();
     let scan = tokio::task::spawn_blocking(move || {
         let _span =
             tracing::info_span!("read", stage = %Stage::Detect, page = read.index + 1).entered();
+        if all_hidden(&read.session.lock().project(), read.page) {
+            return Ok(None);
+        }
         read.scan()
     })
     .await??;
@@ -182,6 +193,9 @@ fn ops(
     let Ok(found) = project.page(page) else {
         return Ok(Vec::new());
     };
+    if all_hidden(project, page) {
+        return Ok(Vec::new());
+    }
     let mut ops = Vec::new();
     removals(&found.layers, &mut ops);
     let kept = kept(project, page);
@@ -199,25 +213,37 @@ fn ops(
     Ok(ops)
 }
 
-/// The boxes of the blocks `removals` leaves on the page: the locked ones and
-/// those in a locked layer.
+/// Suppress duplicate lettering over blocks protected by their own or an
+/// ancestor's visibility or lock.
 fn kept(project: &Project, page: PageId) -> Vec<Rect> {
     project
         .blocks(page)
         .unwrap_or_default()
         .into_iter()
-        .filter(|(id, _)| project.locked_at(*id).is_some())
+        .filter(|(id, block)| {
+            project.locked_at(*id).is_some()
+                || project.opacity_at(*id) == 0.0
+                || block.mask.locked
+                || block.cleanup.locked
+        })
         .filter_map(|(_, block)| block.source.bounds())
         .collect()
 }
 
-/// Removes the page's panels, balloons, and blocks, each with what's inside
-/// it, but a locked one, which the user keeps. One holding a locked layer
-/// stays, as the scene removes no layer with a lock inside, and the panels,
-/// balloons, and blocks in it go.
+/// A panel or balloon containing protected work must stay in the tree.
+/// Its visible, unlocked siblings can still be redetected.
 fn removals(layers: &[Layer], ops: &mut Vec<Op>) {
-    for layer in layers.iter().filter(|layer| !layer.locked) {
-        if is_part(layer) && locked_inside(layer).is_none() {
+    fn protected(layer: &Layer) -> bool {
+        layer.locked
+            || !layer.visible
+            || f32::from(layer.opacity) == 0.0
+            || matches!(&layer.content, Content::Block(block) if block.mask.locked || block.cleanup.locked)
+    }
+    fn removable(layer: &Layer) -> bool {
+        !protected(layer) && layer.children.iter().all(removable)
+    }
+    for layer in layers.iter().filter(|layer| !protected(layer)) {
+        if is_part(layer) && layer.children.iter().all(removable) {
             ops.push(Op::RemoveLayer {
                 layer: layer.id.into(),
             });
@@ -238,7 +264,7 @@ fn is_part(layer: &Layer) -> bool {
 #[cfg(test)]
 mod tests {
     use anyhow::{Context as _, Result, bail};
-    use koharu_ml::koharu_layout_highres::{Kind, Lettering, Mask};
+    use koharu_ml::koharu_layout_highres::{Kind, Lettering, Mask, Panel};
     use koharu_scene::{Edit, LayerId, Session};
     use serde_json::json;
 
@@ -246,7 +272,7 @@ mod tests {
 
     /// The new parts go over the bottom raster, where the old ones were.
     #[test]
-    fn detecting_again_keeps_a_locked_block_and_adds_no_second() -> Result<()> {
+    fn detecting_again_preserves_hidden_and_locked_work_without_duplicates() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut session =
             Session::create(dir.path().join("test.khr"), koharu_scene::Meta::default())?;
@@ -269,6 +295,10 @@ mod tests {
                     "layer": block(20.0, true)},
                 {"op": "add_layer", "page": "$p", "parent": "$balloon", "index": 1,
                     "layer": block(80.0, false)},
+                {"op": "add_layer", "id":"$hidden", "page": "$p", "index": 2,
+                    "layer": {"kind":"balloon","visible":false,"outline":outline}},
+                {"op":"add_layer","page":"$p","parent":"$hidden","index":0,
+                    "layer":block(140.0, false)},
             ]))?,
         })?;
         let blocks = |project: &Project, page| -> Result<Vec<LayerId>> {
@@ -277,10 +307,10 @@ mod tests {
         };
         let project = session.project();
         let page = project.pages().next().context("a page")?.id;
-        let &[kept, beside] = &blocks(&project, page)?[..] else {
-            bail!("two blocks");
+        let &[kept, beside, hidden] = &blocks(&project, page)?[..] else {
+            bail!("three blocks");
         };
-        // Both letterings, found again where they were.
+        // All three letterings are found again where they were.
         let lettering = |x: f32| Lettering {
             kind: Kind::Text,
             score: 0.9,
@@ -299,17 +329,41 @@ mod tests {
         let layout = Layout {
             width: 400,
             height: 400,
-            lettering: vec![lettering(20.0), lettering(80.0)],
+            lettering: vec![lettering(20.0), lettering(80.0), lettering(140.0)],
             bubbles: Vec::new(),
-            panels: Vec::new(),
+            panels: vec![Panel {
+                score: 0.9,
+                bbox: [0.0, 0.0, 200.0, 160.0],
+                mask: lettering(20.0).mask,
+            }],
         };
-        let masks = layers::masks(&layout, &[None, None], None);
+        let panel = project.page(page)?.layers[1].id;
+        let invisible = session.preview(&Edit {
+            label: "hide remaining panel".into(),
+            ops: vec![Op::UpdateLayer {
+                layer: panel.into(),
+                patch: json!({"visible": false}),
+            }],
+        })?;
+        assert!(
+            ops(
+                &invisible,
+                page,
+                &layout,
+                &[None, None, None],
+                &[None, None, None],
+                layers::masks(&layout, &[None, None, None], None),
+                "test",
+            )?
+            .is_empty()
+        );
+        let masks = layers::masks(&layout, &[None, None, None], None);
         let ops = ops(
             &project,
             page,
             &layout,
-            &[None, None],
-            &[None, None],
+            &[None, None, None],
+            &[None, None, None],
             masks,
             "test",
         )?;
@@ -318,7 +372,8 @@ mod tests {
             ops,
         })?;
         let found = blocks(&session.project(), page)?;
-        assert_eq!(found.len(), 2);
+        assert_eq!(found.len(), 3);
+        assert!(found.contains(&hidden));
         assert!(found.contains(&kept) && !found.contains(&beside));
         assert!(session.project().page(page)?.bottom_raster().is_some());
         Ok(())

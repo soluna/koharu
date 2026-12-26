@@ -5,7 +5,7 @@ The examples show arguments. Replace placeholders with values read from the live
 ## Inspect pages, texts and side-by-side views
 
 - `get_page` and `review_page` take `{"page":"<page>"}`. `get_layer` takes `{"layer":"<block>"}` and returns full attributes, cleanup and mask details.
-- `review_project` summarizes readiness across the project (or a subset via `"pages": ["<page>"]`). Set `"only_flagged": true` to omit clean pages while keeping project-wide `totals`.
+- `review_project` summarizes readiness across the project (or a subset via `"pages": ["<page>"]`). Set `"only_flagged": true` to list unfinished or problematic pages, including partial translations. This omits `fresh` and `ready` pages. The `totals` cover all selected pages.
 
 ```json
 {
@@ -42,6 +42,28 @@ Use `view` with page coordinates. Omit `region` for the whole page. Keep a margi
 
 `review_page` returns a revision, block IDs, `role` (`"text"` or `"sfx"`), mask bounds, visibility, lock and cleanup information, `recognized`, `translated`, translation measurements, `uncovered` characters when glyphs are missing, and potential overlaps. Inspect `cleanup_without_translation` for erased source, `translation_without_cleanup` for double lettering, `disabled_mask` for exposed repairs, `missing_glyphs` for font coverage gaps, and `outside_page` or `overflow` for clipping. Empty OCR is reported as `"recognized": false` rather than inside `flags`, and automated translation silently skips blocks with blank source text, so inspect those blocks before assuming translation covered them. A clean plate may intentionally have no translation. Rotated text may have intersecting line boxes without intersecting glyphs. Verify in the image. An empty detection list says nothing about undiscovered text.
 
+## Account for each block
+
+Use `review_page` to check `disposition`. A visible block needs recognition or replacement until it is accounted for. Hidden blocks do not count toward completion. `get_texts(untranslated=true)` is a raw text search and includes deliberate originals.
+
+Record editorial decisions using an `edit` with the current `expected_revision`. The following example keeps the original visible.
+
+```json
+{
+  "label": "Preserve title lettering",
+  "expected_revision": "<revision>",
+  "ops": [
+    {"op":"set_attribute","layer":"<block>","namespace":"koharu","key":"disposition","value":"preserve"}
+  ]
+}
+```
+
+- Use `"preserve"` for an intentional original. The project's `keep-original` policy accounts for untouched SFX automatically.
+- To annotate, add a visible text layer on this page. Then use `{"annotate":"<text-layer-id>"}` as the value, using its actual saved ID. A hidden, deleted or off-page note requires review.
+- Use `"review"` to hold an uncertain region. Clear a decision with `null` once resolved. Never mark a block preserved just to clear the queue.
+- Keep these blocks out of automated replacement targets. Decisions document intent and do not lock layers. `original_modified` indicates a replacement or repair on a retained original. Inspect the artwork before removing any edits.
+- `replaced` requires visible lettering and a repair covering the source mask. A disabled, misplaced, transparent or incomplete repair requires visual review. A successful targeted `inpaint` can show a previously hidden repair under a new translation. A text-only edit leaves the artwork alone.
+
 ## Run, wait and recover
 
 For a new page requiring font and SFX identification, call `run` with just these stages.
@@ -55,7 +77,7 @@ For a new page requiring font and SFX identification, call `run` with just these
 }
 ```
 
-A returned run ID is a receipt. Convert the ID to a number for `wait`, e.g. `{"run":0}` for run zero. Repeat until `ended`. Each response contains the history so far. Check all `failed` events and the final outcome. A page failure can coexist with `done`. Call `wait` with `{}` (omitting `run`) after an interruption or context compaction to get a non-blocking summary of every run (`active`, `steps`, `started`, `finished`, `failed`, `outcome`) plus the current `revision`. Re-read the project after each run. Retry only unresolved work. `stop` affects every queued and running job. Completed edits persist.
+A returned run ID is a receipt. Convert the ID to a number for `wait`, e.g. `{"run":0}` for run zero. Repeat until `ended`. Each response contains the history so far. Check all `failed` events and the final outcome. A page failure can coexist with `done`. Call `wait` with `{}` (omitting `run`) after an interruption or context compaction to get a non-blocking summary of this project’s runs (`active`, `steps`, `started`, `finished`, `failed`, `outcome`) plus `project_id` and the current `revision`. A run ID from another project is rejected. Re-read the project after each run. Retry only unresolved work. `stop` affects every queued and running job. Completed edits persist.
 
 Translate a page's selected dialogue together. Automated translation deletes any existing translation and hides cleanup when the model returns the source text unchanged, so exclude protected or hand-lettered blocks from `target` before running `translate` rather than checking afterward. The target below is an example.
 

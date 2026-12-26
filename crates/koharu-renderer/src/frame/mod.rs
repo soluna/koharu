@@ -85,6 +85,73 @@ impl<'a> Drawn<'a> {
         }
     }
 
+    /// A block's raw mask bounds on the page, and whether the repair covers
+    /// its ink. Both pixmaps are already decoded in this frame, including
+    /// any copied tiles and offsets from a trial edit. Block parts translate
+    /// by integer pixels, so their bounds give their respective origins.
+    #[must_use]
+    pub fn cleanup_coverage(&self, source: Option<Rect>) -> Option<(koharu_scene::Rect, bool)> {
+        let [mask] = self.node.masks.as_slice() else {
+            return None;
+        };
+        let (Content::Pixels(ink), _) = mask.content.as_ref()? else {
+            return None;
+        };
+        let area = self.frame.area().intersect(mask.bounds);
+        if area.is_zero_area() {
+            return None;
+        }
+        let repair = match &self.node.content {
+            Some((Content::Pixels(pixels), _)) => Some(pixels.level(1.0, u32::MAX).0),
+            _ => None,
+        };
+        let ink = ink.level(1.0, u32::MAX).0;
+        let drawn = self.node.bounds.unwrap_or(Rect::ZERO);
+        let mut covered = self.shown
+            && self.node.opacity == 1.0
+            && mask.visible
+            && mask.mode != MaskMode::Subtract
+            && repair.is_some();
+        let mut on_source = false;
+        let (mut left, mut top, mut right, mut bottom) = (i32::MAX, i32::MAX, 0, 0);
+        for y in area.y0 as i32..area.y1 as i32 {
+            let row = (y - mask.bounds.y0 as i32) as usize * usize::from(ink.width());
+            for x in area.x0 as i32..area.x1 as i32 {
+                let index = row + (x - mask.bounds.x0 as i32) as usize;
+                let alpha = ink.data_as_u8_slice()[index * 4 + 3];
+                if alpha == 0 {
+                    continue;
+                }
+                left = left.min(x);
+                top = top.min(y);
+                right = right.max(x + 1);
+                bottom = bottom.max(y + 1);
+                let at = Point::new(f64::from(x) + 0.5, f64::from(y) + 0.5);
+                on_source |= alpha == 255 && source.is_none_or(|rect| rect.contains(at));
+                if covered {
+                    covered = drawn.contains(at)
+                        && repair.as_ref().is_some_and(|pixels| {
+                            let i = (y - drawn.y0 as i32) as usize * usize::from(pixels.width())
+                                + (x - drawn.x0 as i32) as usize;
+                            pixels.data_as_u8_slice()[i * 4 + 3] >= alpha
+                        });
+                }
+            }
+        }
+        if right == 0 {
+            return None;
+        }
+        Some((
+            koharu_scene::Rect {
+                x: left,
+                y: top,
+                width: (right - left) as u32,
+                height: (bottom - top) as u32,
+            },
+            covered && on_source,
+        ))
+    }
+
     /// For a text layer or a translation, the laid-out runs.
     #[must_use]
     pub fn text(&self) -> Option<&'a ResolvedText> {

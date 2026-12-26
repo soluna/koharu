@@ -19,8 +19,8 @@ use image::{
     imageops::{self, FilterType},
 };
 use koharu_pipeline::{
-    Detector, Event, Inpainter, Pipeline, PipelineConfig, Recognizer, Request, RunId, Stage,
-    Target, TranslatorConfig,
+    Detector, Event, Inpainter, Pipeline, PipelineConfig, Recognizer, Request, RunId, SfxPolicy,
+    Stage, Target, TranslatorConfig, load_project_profile,
 };
 use koharu_renderer::Renderer;
 use koharu_scene::{
@@ -500,10 +500,15 @@ impl Tool for Edit {
                     .check_revision(args.expected_revision.as_ref())
                     .map_err(failed)?;
                 let preview = session.preview(&edit).map_err(failed)?;
-                let mut report =
-                    review_page_in(&session, &preview, &tools.renderer.passing(), page)
-                        .map_err(failed)?
-                        .value;
+                let mut report = review_page_in(
+                    &session,
+                    &preview,
+                    &tools.renderer.passing(),
+                    page,
+                    load_project_profile(session.path()).map_err(failed)?.sfx,
+                )
+                .map_err(failed)?
+                .value;
                 report["preview"] = json!(true);
                 Ok(report)
             } else {
@@ -607,7 +612,7 @@ impl Tool for Wait {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        "Wait up to 30s for ordered history. Omit run to summarize all runs for recovery. \
+        "Wait up to 30s for ordered history. Omit run to summarize this project's runs for recovery. \
          Check every failed event, including page failures in runs ending with done."
             .to_owned()
     }
@@ -623,12 +628,25 @@ impl Tool for Wait {
     async fn call(&self, context: &mut ToolContext, args: WaitArgs) -> Result<Value, Self::Error> {
         let tools = project(context)?;
         if let Some(run) = args.run {
-            let events = tools.pipeline.history(run, WAIT).await.map_err(failed)?;
+            let id = tools.session.lock().id();
+            let events = tools
+                .pipeline
+                .history(id, run, WAIT)
+                .await
+                .map_err(failed)?;
             serde_json::to_value(events).map_err(failed)
         } else {
-            let revision = tools.session.lock().revision();
-            let runs = summarize_runs(tools.pipeline.told());
-            Ok(json!({"revision": revision, "runs": runs}))
+            let (project_id, revision, events) = {
+                let session = tools.session.lock();
+                (
+                    session.id(),
+                    session.revision(),
+                    tools.pipeline.told(session.id()),
+                )
+            };
+            Ok(
+                json!({"project_id": project_id, "revision": revision, "runs": summarize_runs(events)}),
+            )
         }
     }
 }
@@ -776,7 +794,14 @@ impl Tool for ReviewPage {
         let tools = project(context)?;
         tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
             let session = tools.session.lock();
-            Ok(review_page_in(&session, &session.project(), &tools.renderer, args.page)?.value)
+            Ok(review_page_in(
+                &session,
+                &session.project(),
+                &tools.renderer,
+                args.page,
+                load_project_profile(session.path())?.sfx,
+            )?
+            .value)
         })
         .await
         .map_err(failed)?
@@ -826,6 +851,7 @@ impl Tool for ReviewProject {
                 None
             };
             let renderer = tools.renderer.passing();
+            let sfx_policy = load_project_profile(session.path())?.sfx;
             let only_flagged = args.only_flagged == Some(true);
             let mut totals = ProjectTotals::default();
             let mut pages = Vec::new();
@@ -833,7 +859,7 @@ impl Tool for ReviewProject {
                 if selected.as_ref().is_some_and(|ids| !ids.contains(&page.id)) {
                     continue;
                 }
-                let review = review_page_in(&session, &project, &renderer, page.id)?;
+                let review = review_page_in(&session, &project, &renderer, page.id, sfx_policy)?;
                 let counts = review.counts;
                 totals.pages += 1;
                 match counts.state {
@@ -847,13 +873,13 @@ impl Tool for ReviewProject {
                 totals.blocks += counts.blocks;
                 totals.translated += counts.translated;
                 totals.cleaned += counts.cleaned;
+                totals.pending += counts.pending;
+                totals.preserved += counts.preserved;
+                totals.annotated += counts.annotated;
+                totals.unrecognized += counts.unrecognized;
                 totals.flagged_blocks += counts.flagged_blocks;
                 totals.overlaps += counts.overlaps;
-                if !only_flagged
-                    || counts.flagged_blocks > 0
-                    || counts.overlaps > 0
-                    || counts.unrecognized > 0
-                {
+                if !only_flagged || !matches!(counts.state, "ready" | "fresh") {
                     pages.push(review.summary);
                 }
             }
@@ -869,6 +895,10 @@ impl Tool for ReviewProject {
                     "blocks": totals.blocks,
                     "translated": totals.translated,
                     "cleaned": totals.cleaned,
+                    "pending": totals.pending,
+                    "preserved": totals.preserved,
+                    "annotated": totals.annotated,
+                    "unrecognized": totals.unrecognized,
                     "flagged_blocks": totals.flagged_blocks,
                     "overlaps": totals.overlaps,
                 },
@@ -991,6 +1021,9 @@ struct PageCounts {
     blocks: usize,
     translated: usize,
     cleaned: usize,
+    pending: usize,
+    preserved: usize,
+    annotated: usize,
     unrecognized: usize,
     flagged_blocks: usize,
     overlaps: usize,
@@ -1007,6 +1040,10 @@ struct ProjectTotals {
     blocks: usize,
     translated: usize,
     cleaned: usize,
+    pending: usize,
+    preserved: usize,
+    annotated: usize,
+    unrecognized: usize,
     flagged_blocks: usize,
     overlaps: usize,
 }
@@ -1017,11 +1054,22 @@ struct PageReview {
     counts: PageCounts,
 }
 
+/// Only editorial decisions need storing. Completion is computed from the
+/// actual lettering and repair every time the project is read.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Disposition {
+    Preserve,
+    Annotate(LayerId),
+    Review,
+}
+
 fn review_page_in(
     session: &Session,
     project: &Project,
     renderer: &Renderer,
     page: PageId,
+    sfx_policy: SfxPolicy,
 ) -> anyhow::Result<PageReview> {
     let frame = renderer.render_project(session, project, page)?;
     let mut blocks = Vec::new();
@@ -1032,36 +1080,103 @@ fn review_page_in(
     let mut unrecognized = 0usize;
     let mut translated = 0usize;
     let mut cleaned = 0usize;
+    let mut pending = 0usize;
+    let mut preserved = 0usize;
+    let mut annotated = 0usize;
     let mut flagged_blocks = 0usize;
     let mut flag_counts = BTreeMap::<String, usize>::new();
 
     let page_blocks = project.blocks(page)?;
     let block_count = page_blocks.len();
     for (id, block) in page_blocks {
-        let visible = frame.layer(id).is_some_and(|drawn| drawn.visible());
+        let opacity = project.opacity_at(id);
+        let visible = opacity > 0.0;
         let is_locked = project.locked_at(id).is_some();
-        let cleanup = frame
-            .layer(block.cleanup.id)
-            .is_some_and(|layer| layer.visible() && layer.bounds().is_some());
-        let mask = match session.tiles(block.mask.id, None) {
-            Ok(tiles) => tiles
-                .coverage(frame.area().width() as u32, frame.area().height() as u32)
-                .map(|(rect, _)| rect),
-            // A block added in a preview has no stored tiles in the session yet.
-            Err(koharu_scene::Error::NotFound(_)) => None,
-            Err(error) => return Err(error.into()),
-        };
+        let repair = frame.layer(block.cleanup.id);
+        let has_repair = repair.is_some_and(|drawn| drawn.visible() && drawn.bounds().is_some())
+            && f32::from(block.cleanup.opacity) > 0.0;
+        let (mask, cleanup) = repair
+            .and_then(|drawn| drawn.cleanup_coverage(block.source.bounds()))
+            .map_or((None, false), |(rect, covered)| {
+                (Some(rect), covered && opacity == 1.0)
+            });
         let recognized = !block.source.content.text().trim().is_empty();
         let translation = frame.translation(id);
         let layout = translation.and_then(|drawn| drawn.text());
-        let is_translated = layout.is_some();
-
-        if visible {
+        let has_words = block
+            .translation
+            .as_ref()
+            .is_some_and(|text| !text.content.text().trim().is_empty());
+        let is_translated = visible
+            && has_words
+            && layout.is_some()
+            && translation.and_then(|drawn| drawn.bounds()).is_some();
+        let mut flags = Vec::new();
+        let decision = project
+            .layer(id)?
+            .attributes
+            .get("koharu")
+            .and_then(|attrs| attrs.get("disposition"));
+        let disposition = if !visible {
+            "hidden"
+        } else {
             visible_blocks += 1;
-            if !recognized {
-                unrecognized += 1;
+            let decision = match decision {
+                Some(value) => match serde_json::from_value::<Disposition>(value.clone()) {
+                    Ok(decision) => Some(decision),
+                    Err(_) => {
+                        flags.push("invalid_disposition");
+                        Some(Disposition::Review)
+                    }
+                },
+                None if block.role == Role::Sfx && sfx_policy == SfxPolicy::KeepOriginal => {
+                    Some(Disposition::Preserve)
+                }
+                None => None,
+            };
+            match decision {
+                Some(Disposition::Preserve | Disposition::Annotate(_))
+                    if has_words || has_repair =>
+                {
+                    flags.push("original_modified");
+                    "review"
+                }
+                Some(Disposition::Preserve) => {
+                    preserved += 1;
+                    "preserved"
+                }
+                Some(Disposition::Annotate(note)) => {
+                    // An annotation is a separate, visible text layer on this page.
+                    if frame.layer(note).is_some_and(|drawn| {
+                        drawn.text().is_some()
+                            && drawn.layer().is_some()
+                            && drawn
+                                .bounds()
+                                .is_some_and(|rect| rect.overlaps(frame.area()))
+                    }) && project.opacity_at(note) > 0.0
+                    {
+                        annotated += 1;
+                        "annotated"
+                    } else {
+                        flags.push("missing_annotation");
+                        "review"
+                    }
+                }
+                Some(Disposition::Review) => {
+                    flags.push("manual_review");
+                    "review"
+                }
+                None if !recognized => {
+                    unrecognized += 1;
+                    "needs_recognition"
+                }
+                None if !is_translated => {
+                    pending += 1;
+                    "pending"
+                }
+                None => "replaced",
             }
-        }
+        };
         if block.role == Role::Sfx {
             sfx += 1;
         }
@@ -1085,16 +1200,19 @@ fn review_page_in(
             "cleanup": cleanup,
             "recognized": recognized,
             "translated": is_translated,
+            "disposition": disposition,
         });
-        let mut flags = Vec::new();
         if visible {
-            if cleanup && layout.is_none() {
+            if has_repair && !is_translated {
                 flags.push("cleanup_without_translation");
             }
-            if !cleanup && layout.is_some() && mask.is_some() {
+            if has_words && !is_translated {
+                flags.push("invisible_translation");
+            }
+            if is_translated && !cleanup {
                 flags.push("translation_without_cleanup");
             }
-            if cleanup && !block.mask.visible {
+            if has_repair && !block.mask.visible {
                 flags.push("disabled_mask");
             }
             if let (Some(text), Some(layout)) = (&block.translation, layout) {
@@ -1119,6 +1237,7 @@ fn review_page_in(
             }
         }
         if !flags.is_empty() {
+            entry["disposition"] = json!("review");
             flagged_blocks += 1;
             for &flag in &flags {
                 *flag_counts.entry(flag.to_owned()).or_default() += 1;
@@ -1138,12 +1257,22 @@ fn review_page_in(
     }
     let overlap_count = overlaps.len();
     let state = if visible_blocks == 0 {
-        "fresh"
-    } else if unrecognized > 0 {
-        "needs_recognition"
+        // Detection replaces panels and balloons too, including their children.
+        if project.layers_of(page)?.iter().any(|layer| {
+            matches!(
+                layer.content,
+                Content::Panel(_) | Content::Balloon(_) | Content::Block(_) | Content::Text(_)
+            )
+        }) {
+            "needs_review"
+        } else {
+            "fresh"
+        }
     } else if flagged_blocks > 0 || overlap_count > 0 {
         "needs_review"
-    } else if translated == 0 && cleaned == 0 {
+    } else if unrecognized > 0 {
+        "needs_recognition"
+    } else if pending > 0 {
         "in_progress"
     } else {
         "ready"
@@ -1151,6 +1280,8 @@ fn review_page_in(
     let value = json!({
         "page": page,
         "revision": frame.revision(),
+        "state": state,
+        "pending": pending,
         "blocks": blocks,
         "overlaps": overlaps,
     });
@@ -1164,6 +1295,9 @@ fn review_page_in(
         "unrecognized": unrecognized,
         "translated": translated,
         "cleaned": cleaned,
+        "pending": pending,
+        "preserved": preserved,
+        "annotated": annotated,
         "flagged_blocks": flagged_blocks,
         "flags": flag_counts,
         "overlaps": overlap_count,
@@ -1173,6 +1307,9 @@ fn review_page_in(
         blocks: block_count,
         translated,
         cleaned,
+        pending,
+        preserved,
+        annotated,
         unrecognized,
         flagged_blocks,
         overlaps: overlap_count,
@@ -1686,6 +1823,20 @@ mod tests {
         assert_eq!(summary["runs"][0]["run"], json!(run));
         assert_eq!(summary["runs"][0]["active"], false);
         assert_eq!(summary["runs"][0]["outcome"], json!({"kind": "done"}));
+        assert_eq!(summary["project_id"], json!(tools.session.lock().id()));
+        let (_other_dir, mut other) = open();
+        other.pipeline = tools.pipeline.clone();
+        let mut context = other.tool_context();
+        let summary = Wait
+            .call(&mut context, WaitArgs { run: None })
+            .await
+            .unwrap();
+        assert_eq!(summary["runs"], json!([]));
+        assert!(
+            Wait.call(&mut context, WaitArgs { run: Some(run) })
+                .await
+                .is_err()
+        );
     }
 
     async fn view(tools: &Tools, args: Value) -> Result<DynamicImage, ToolExecutionError> {
@@ -1776,7 +1927,9 @@ mod tests {
                 assert_eq!(entry["cleanup"], clean);
                 assert_eq!(
                     entry["flags"],
-                    if clean {
+                    if clean && entry["role"] == "sfx" {
+                        json!(["original_modified", "cleanup_without_translation"])
+                    } else if clean {
                         json!(["cleanup_without_translation"])
                     } else {
                         json!([])
@@ -2112,6 +2265,7 @@ mod tests {
                     "style":{"chars":{"size":18.0,"fill":[0.0,0.0,0.0,1.0]}}
                 }
             }},
+            {"op":"write_pixels","layer":"$miss.mask","rect":{"x":10,"y":10,"width":4,"height":4},"pixels":vec![255;16]},
             {"op":"write_pixels","layer":"$miss.cleanup","rect":{"x":10,"y":10,"width":4,"height":4},"pixels":vec![255;64]},
             {"op":"add_page","id":"$ready","index":3,"size":{"width":100,"height":100}},
             {"op":"add_layer","id":"$ok","page":"$ready","index":0,"layer":{
@@ -2122,6 +2276,7 @@ mod tests {
                     "style":{"chars":{"size":18.0,"fill":[0.0,0.0,0.0,1.0]}}
                 }
             }},
+            {"op":"write_pixels","layer":"$ok.mask","rect":{"x":10,"y":10,"width":4,"height":4},"pixels":vec![255;16]},
             {"op":"write_pixels","layer":"$ok.cleanup","rect":{"x":10,"y":10,"width":4,"height":4},"pixels":vec![255;64]}
         ]))?;
         let change = tools.session.lock().apply(SceneEdit {
@@ -2222,6 +2377,144 @@ mod tests {
                 .await
                 .is_err()
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn recovery_requires_a_decision_for_every_visible_block() -> anyhow::Result<()> {
+        let (_dir, tools) = open();
+        let mut context = tools.tool_context();
+        let change = tools.session.lock().apply(SceneEdit {
+            label: "partially translated".into(),
+            ops: serde_json::from_value(json!([
+                {"op":"add_page","id":"$p","index":0,"size":{"width":200,"height":100}},
+                {"op":"add_layer","page":"$p","index":0,"id":"$done","layer":{
+                    "kind":"block","source":{"content":"猫"},"translation":{
+                        "content":"Cat","frame":{"box":{"bounds":{"x":10,"y":10,"width":80,"height":60}}}
+                    }
+                }},
+                {"op":"write_pixels","layer":"$done.mask","rect":{"x":10,"y":10,"width":4,"height":4},"pixels":vec![255;16]},
+                {"op":"write_pixels","layer":"$done.cleanup","rect":{"x":10,"y":10,"width":4,"height":4},"pixels":vec![255;64]},
+                {"op":"add_layer","page":"$p","index":1,"layer":{"kind":"block","source":{"content":"犬"}}}
+            ]))?,
+        })?;
+        let page = change.pages.added[0];
+        let project = tools.session.lock().project();
+        let blocks = project.blocks(page)?;
+        let (done, other) = (blocks[0].0, blocks[1].0);
+        let review = |ops: Value| -> anyhow::Result<Value> {
+            let mut session = tools.session.lock();
+            session.apply(SceneEdit {
+                label: "review".into(),
+                ops: serde_json::from_value(ops)?,
+            })?;
+            Ok(review_page_in(
+                &session,
+                &session.project(),
+                &tools.renderer,
+                page,
+                SfxPolicy::Translate,
+            )?
+            .value)
+        };
+        let flagged = ReviewProject
+            .call(
+                &mut context,
+                ReviewProjectArgs {
+                    pages: None,
+                    only_flagged: Some(true),
+                },
+            )
+            .await?;
+        assert_eq!(flagged["pages"][0]["state"], "in_progress");
+        assert_eq!(flagged["totals"]["pending"], 1);
+        let preserve = json!({"op":"set_attribute","layer":other,"namespace":"koharu","key":"disposition","value":"preserve"});
+        assert_eq!(review(json!([preserve]))?["state"], "ready");
+        let hidden = review(
+            json!([{"op":"update_layer","layer":done,"patch":{"visible":false}},
+            {"op":"update_layer","layer":other,"patch":{"visible":false}}]),
+        )?;
+        assert_eq!(hidden["state"], "needs_review");
+        assert_eq!(hidden["blocks"][0]["translated"], false);
+        let hold = review(
+            json!([{"op":"update_layer","layer":other,"patch":{"visible":true}},
+            {"op":"set_attribute","layer":other,"namespace":"koharu","key":"disposition","value":"review"}]),
+        )?;
+        assert_eq!(hold["state"], "needs_review");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn preview_and_commit_check_actual_mask_and_cleanup_pixels() -> anyhow::Result<()> {
+        let (_dir, tools) = open();
+        let change = tools.session.lock().apply(SceneEdit {
+            label: "seed".into(),
+            ops: serde_json::from_value(json!([
+                {"op":"add_page","id":"$p","index":0,"size":{"width":160,"height":100}},
+                {"op":"add_layer","page":"$p","index":0,"id":"$b","layer":{
+                    "kind":"block","source":{"content":"猫"},"translation":{
+                        "content":"Cat","frame":{"box":{"bounds":{"x":10,"y":10,"width":80,"height":60}}}
+                    }
+                }},
+                {"op":"write_pixels","layer":"$b.mask","rect":{"x":10,"y":10,"width":3,"height":1},"pixels":[255,255,255]},
+                {"op":"write_pixels","layer":"$b.cleanup","rect":{"x":10,"y":10,"width":3,"height":1},"pixels":vec![255;12]}
+            ]))?,
+        })?;
+        let page = change.pages.added[0];
+        let project = tools.session.lock().project();
+        let (id, block) = project.blocks(page)?[0];
+        let mut context = tools.tool_context();
+        let args = |ops: Value| {
+            serde_json::from_value(json!({"preview_page":page, "label":"preview", "ops":ops}))
+        };
+        let normal = ReviewPage.call(&mut context, PageArgs { page }).await?;
+        assert_eq!(normal["state"], "ready", "{normal}");
+        for patch in [
+            json!({"cleanup":{"opacity":0.0}}),
+            json!({"cleanup":{"offset":{"x":1,"y":0}}}),
+            json!({"mask":{"offset":{"x":300,"y":0}}}),
+            json!({"mask":{"mode":"subtract"}}),
+        ] {
+            let trial = Edit
+                .call(
+                    &mut context,
+                    args(json!([{"op":"update_layer","layer":id,"patch":patch}]))?,
+                )
+                .await?;
+            assert_eq!(trial["state"], "needs_review", "{trial}");
+            assert_eq!(trial["blocks"][0]["cleanup"], false);
+        }
+        tools.session.lock().apply(SceneEdit {
+            label: "hole".into(),
+            ops: vec![Op::WritePixels {
+                layer: block.cleanup.id.into(),
+                rect: koharu_scene::Rect {
+                    x: 11,
+                    y: 10,
+                    width: 1,
+                    height: 1,
+                },
+                pixels: vec![0; 4],
+            }],
+        })?;
+        let trial = ReviewPage.call(&mut context, PageArgs { page }).await?;
+        assert_eq!(trial["blocks"][0]["cleanup"], false);
+        let ops = json!([
+            {"op":"duplicate_layer","layer":id,"id":"$copy"},
+            {"op":"update_layer","layer":"$copy","patch":{"mask":{"offset":{"x":20,"y":0}}}},
+            {"op":"update_layer","layer":id,"patch":{"visible":false}}
+        ]);
+        let trial = Edit.call(&mut context, args(ops.clone())?).await?;
+        tools.session.lock().apply(SceneEdit {
+            label: "copy".into(),
+            ops: serde_json::from_value(ops)?,
+        })?;
+        let committed = ReviewPage.call(&mut context, PageArgs { page }).await?;
+        let copy = &trial["blocks"][1];
+        assert_eq!(copy["mask"]["x"], 30);
+        assert_eq!(copy["mask"], committed["blocks"][1]["mask"]);
+        assert_eq!(copy["flags"], json!(["translation_without_cleanup"]));
+        assert_eq!(copy["flags"], committed["blocks"][1]["flags"]);
         Ok(())
     }
 

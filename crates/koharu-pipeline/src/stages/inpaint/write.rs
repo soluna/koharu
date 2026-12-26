@@ -39,8 +39,14 @@ pub(super) fn ops(
     match target {
         Target::Blocks(cleanups) => Ok(cleanups
             .iter()
-            .filter(|cleanup| current(project, cleanup))
-            .flat_map(|cleanup| cleaned(cleanup, &image, &windows, made))
+            .filter_map(|cleanup| {
+                let block = writable(project, cleanup.block)?;
+                (block.cleanup.id == cleanup.cleanup
+                    && !block.cleanup.locked
+                    && block.cleanup.visible == cleanup.visible)
+                    .then_some((cleanup, block))
+            })
+            .flat_map(|(cleanup, block)| cleaned(cleanup, block, &image, &windows, made))
             .collect()),
         Target::Area { rect, mask } => {
             let area = Redrawn {
@@ -60,22 +66,30 @@ pub(super) fn ops(
     }
 }
 
-/// Whether the block still holds the clean-up the run read, as a block
-/// detected again since holds another, and neither is locked now.
-fn current(project: &Project, cleanup: &Cleanup) -> bool {
-    writable(project, cleanup.block)
-        .is_some_and(|block| block.cleanup.id == cleanup.cleanup && !block.cleanup.locked)
-}
-
 /// The ops replacing a block's clean-up and recording what made it.
 fn cleaned(
     cleanup: &Cleanup,
+    block: &Block,
     image: &RgbImage,
     windows: &[(Window, RgbImage)],
     made: &Value,
 ) -> Vec<Op> {
     let mut ops = cleared(cleanup);
     ops.push(pixels(cleanup, image, windows));
+    // A previous unchanged translation hides the repair. Show it only when
+    // the newly requested replacement pixels and lettering are both there.
+    if !cleanup.visible
+        && block.mask.visible
+        && block
+            .translation
+            .as_ref()
+            .is_some_and(|text| !text.content.text().trim().is_empty())
+    {
+        ops.push(Op::UpdateLayer {
+            layer: cleanup.block.into(),
+            patch: json!({"cleanup": {"visible": true}}),
+        });
+    }
     let made = match cleanup.fill {
         Some(fill) => action(
             "c2pa.created",
@@ -494,6 +508,14 @@ mod tests {
         session.apply(Edit {
             label: "setup".to_owned(),
             ops: vec![
+                Op::UpdateLayer {
+                    layer: id.into(),
+                    patch: json!({"cleanup":{"visible":false}}),
+                },
+                Op::SetText {
+                    layer: id.into(),
+                    text: "Cat".into(),
+                },
                 Op::WritePixels {
                     layer: mask.into(),
                     rect: square(8, 8, 16),
@@ -521,6 +543,7 @@ mod tests {
             target: Target::Blocks(vec![Cleanup {
                 block: id,
                 cleanup,
+                visible: false,
                 old: session.tiles(cleanup, None)?,
                 rect,
                 mask: grown,
@@ -545,6 +568,9 @@ mod tests {
             .filter(|pixel| pixel[3] != 0)
             .count();
         assert_eq!(shown, 16 * 16);
+        assert!(session.project().blocks(page)?[0].1.cleanup.visible);
+        session.undo()?;
+        assert!(!session.project().blocks(page)?[0].1.cleanup.visible);
         Ok(())
     }
 }

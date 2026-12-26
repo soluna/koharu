@@ -188,22 +188,22 @@ impl Session {
         Ok(change)
     }
 
-    /// The picture `layer` owns: a raster's or a mask's, or a block's mask's
-    /// or clean-up's.
-    fn picture(&self, layer: LayerId) -> Result<Picture> {
-        self.project
-            .picture(layer)
-            .ok_or_else(|| match self.project.index.contains_key(&layer) {
-                true => Error::Rejected(format!("layer {layer} has no pixels")),
-                false => Error::NotFound(format!("layer {layer}")),
-            })
-    }
-
     /// A picture's tiles overlapping `rect`, or all of them. The lock is held
     /// only to read bytes, because decoding fans out on rayon, whose threads
     /// may be waiting for it.
     pub fn tiles(&self, layer: LayerId, rect: Option<Rect>) -> Result<Tiles> {
-        let Picture { format, offset, .. } = self.picture(layer)?;
+        self.tiles_in(&self.project, layer, rect)
+    }
+
+    /// Read tile references and offsets from the supplied snapshot, including
+    /// pictures duplicated or moved in a preview. Only the blobs belong to the store.
+    pub fn tiles_in(&self, project: &Project, layer: LayerId, rect: Option<Rect>) -> Result<Tiles> {
+        if project.id() != self.id() {
+            return Err(Error::Rejected(
+                "the snapshot belongs to another project".into(),
+            ));
+        }
+        let Picture { format, offset, .. } = project.require_picture(layer)?;
         let range = match rect {
             Some(rect) => match tiles::covered(rect) {
                 Some(range) => Some(range),
@@ -217,8 +217,7 @@ impl Session {
             },
             None => None,
         };
-        let wanted: Vec<(&(i32, i32), &Hash)> = self
-            .project
+        let wanted: Vec<(&(i32, i32), &Hash)> = project
             .tiles(layer)
             .into_iter()
             .flatten()
@@ -272,19 +271,6 @@ impl Session {
             }
         }
         Ok(pixels)
-    }
-
-    /// A hash of a picture's tiles, which changes whenever its pixels do,
-    /// taken without reading them.
-    pub fn tiles_hash(&self, layer: LayerId) -> Result<Hash> {
-        self.picture(layer)?;
-        let mut hasher = blake3::Hasher::new();
-        for ((x, y), hash) in self.project.tiles(layer).into_iter().flatten() {
-            hasher.update(&x.to_le_bytes());
-            hasher.update(&y.to_le_bytes());
-            hasher.update(hash.as_bytes());
-        }
-        Ok(hasher.finalize().into())
     }
 
     /// An imported file's bytes.

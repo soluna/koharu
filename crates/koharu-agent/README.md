@@ -24,12 +24,12 @@ The scene and the pipeline know nothing of tools.
 | `get_texts` | visible story text across pages, filterable by pages, substring query, or untranslated blocks | yes |
 | `edit` | the scene's ops, applied as one undo step under a label, or previewed against `preview_page` without committing | no |
 | `run` | starts a pipeline run on the project, some pages, some blocks, or a painted area, and answers its id at once | no |
-| `wait` | waits up to 30 seconds for a run to end, or summarizes all runs when `run` is omitted | yes |
+| `wait` | waits up to 30 seconds for a run to end, or summarizes the open project’s runs when `run` is omitted | yes |
 | `stop` | stops every run, running and queued; what they finished stays | no |
 | `unload` | unloads every model the pipeline loaded once the GPU's current work ends, as Edit → Unload Models does; a later run loads what it needs again | no |
 | `view` | the page as the editor draws it (`rendered`), its scan alone (`original`), artwork with cleanup but no text layers (`unlettered`), side-by-side `compare` (`original` \| `unlettered` \| `rendered`), or a block's raw mask in pink over the scan (`mask`), whole or a region of it, as a JPEG 1,280 pixels on its longer side | yes |
-| `review_page` | inspects block roles, masks, cleanup, rendered type sizes, missing glyphs, overflow, out-of-page lines, and possible line overlaps | yes |
-| `review_project` | summarizes per-page readiness, recognition, translation, cleanup, flags, and overlaps across the project or selected pages | yes |
+| `review_page` | inspects block roles, dispositions, mask and repair coverage, rendered type sizes, missing glyphs, overflow, out-of-page lines, and possible line overlaps | yes |
+| `review_project` | summarizes per-page readiness, pending blocks, preservation, annotations, cleanup, flags, and overlaps across the project or selected pages | yes |
 | `relayout` | re-runs placement on selected pages or blocks as one undo step without changing text or calling models | no |
 
 - **Schemas** inline every subschema, because some providers refuse one that

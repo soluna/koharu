@@ -455,7 +455,10 @@ fn relayout_page_with_config(
         groups: &mut Vec<(LanguageIdentifier, Vec<(LayerId, String)>)>,
         default_target: &LanguageIdentifier,
     ) {
-        for layer in layers.iter().filter(|layer| layer.visible) {
+        for layer in layers
+            .iter()
+            .filter(|layer| layer.visible && f32::from(layer.opacity) > 0.0)
+        {
             if let Content::Block(block) = &layer.content
                 && selected.is_none_or(|ids| ids.contains(&layer.id))
                 && project.locked_at(layer.id).is_none()

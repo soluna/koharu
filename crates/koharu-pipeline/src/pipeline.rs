@@ -76,10 +76,9 @@ impl Pipeline {
         let plan = Plan::new(&project, &request.target, &request.stages)?;
         let id = RunId(self.0.next.fetch_add(1, Ordering::Relaxed));
         // Told before the scheduler can tell anything of the run.
-        self.0.events.send(Event::Queued {
-            run: id,
-            steps: plan.pages() * request.stages.len(),
-        });
+        self.0
+            .events
+            .queue(project.id(), id, plan.pages() * request.stages.len());
         let run = Run::new(
             id,
             Arc::clone(&session),
@@ -96,19 +95,24 @@ impl Pipeline {
     /// What `run` told so far, its events in order, once it ended or `wait`
     /// is over, whichever comes first; its last event says how it ended, as
     /// ComfyUI's `/history/{prompt_id}` keeps a prompt's.
-    pub async fn history(&self, run: RunId, wait: Duration) -> Result<Vec<Event>> {
+    pub async fn history(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        wait: Duration,
+    ) -> Result<Vec<Event>> {
         self.0
             .events
-            .history(run, wait)
+            .history(project, run, wait)
             .await
             .ok_or_else(|| Error::invalid(format!("there is no run {}", run.0)))
     }
 
-    /// What every run told so far, run by run, for a listener that came
+    /// What this project's runs told so far, run by run, for a listener that came
     /// late, such as an interface that reloaded.
     #[must_use]
-    pub fn told(&self) -> Vec<Event> {
-        self.0.events.told()
+    pub fn told(&self, project: ProjectId) -> Vec<Event> {
+        self.0.events.told(project)
     }
 
     /// Stops every run, running and queued. What they finished stays, and
@@ -172,6 +176,7 @@ mod tests {
             config: None,
             expected_revision: None,
         };
+        let id = session.lock().id();
         let run = pipeline.run(session, request).expect("the run starts");
         let ended = Event::Ended {
             run,
@@ -179,7 +184,7 @@ mod tests {
         };
         for _ in 0..2 {
             let history = pipeline
-                .history(run, Duration::from_secs(5))
+                .history(id, run, Duration::from_secs(5))
                 .await
                 .expect("a history");
             assert_eq!(history.last(), Some(&ended));
@@ -188,10 +193,12 @@ mod tests {
 
     #[tokio::test]
     async fn an_unknown_run_fails_at_once() {
+        let (_dir, session) = project().expect("a project");
+        let id = session.lock().id();
         let pipeline = Pipeline::new(PipelineConfig::default());
         let asked = Instant::now();
         let error = pipeline
-            .history(RunId(999), Duration::from_secs(30))
+            .history(id, RunId(999), Duration::from_secs(30))
             .await
             .expect_err("no such run");
         assert!(error.to_string().contains("999"), "{error}");

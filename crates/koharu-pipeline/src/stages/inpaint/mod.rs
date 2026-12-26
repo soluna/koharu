@@ -101,6 +101,7 @@ enum Target {
 struct Cleanup {
     block: LayerId,
     cleanup: LayerId,
+    visible: bool,
     old: Tiles,
     rect: Rect,
     mask: GrayImage,

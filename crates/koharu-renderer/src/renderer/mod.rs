@@ -234,7 +234,7 @@ impl Renderer {
                 _ => None,
             })
             .map(|(child, mask)| {
-                let cover = self.tiles(session, child.id)?;
+                let cover = self.tiles(session, project, child.id)?;
                 Ok(MaskNode::new(
                     child.visible,
                     mask.mode,
@@ -258,7 +258,7 @@ impl Renderer {
                 .image(session, image.file)?
                 .map(|content| (content, image.transform.into())),
             SceneContent::Raster(raster) => self
-                .tiles(session, layer.id)?
+                .tiles(session, project, layer.id)?
                 .map(|content| (content, Affine::translate(raster.offset).into())),
             SceneContent::Mask(_) => bail!("mask {} is drawn only as its parent's", layer.id),
         };
@@ -291,10 +291,10 @@ impl Renderer {
     ) -> Result<Vec<Node>> {
         let (cleanup, mask) = (&block.cleanup, &block.mask);
         let cover = self
-            .tiles(session, mask.id)?
+            .tiles(session, project, mask.id)?
             .map(|cover| (cover, Affine::translate(mask.content.offset)));
         let cleaned = self
-            .tiles(session, cleanup.id)?
+            .tiles(session, project, cleanup.id)?
             .map(|cleaned| (cleaned, Affine::translate(cleanup.content.offset).into()));
         let mut nodes = vec![Node {
             opacity: f32::from(cleanup.opacity),

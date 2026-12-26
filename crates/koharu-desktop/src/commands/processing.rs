@@ -72,11 +72,15 @@ pub fn unload(app: State<'_, Arc<App>>) {
     app.pipeline.unload();
 }
 
-/// What every run told so far, for an interface that loaded late.
+/// The open project's history for an interface that loaded late.
 #[tauri::command]
 #[specta::specta]
 pub fn get_pipeline_events(app: State<'_, Arc<App>>) -> Vec<Event> {
-    app.pipeline.told()
+    let Ok(session) = app.session() else {
+        return Vec::new();
+    };
+    let project = session.lock().id();
+    app.pipeline.told(project)
 }
 
 /// Re-runs placement on every writable, visible translated block of `page`

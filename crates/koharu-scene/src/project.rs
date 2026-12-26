@@ -347,8 +347,51 @@ impl Project {
             .collect())
     }
 
+    /// The picture `layer` owns: a raster's or a mask's, or a block's mask's
+    /// or clean-up's.
+    pub(crate) fn require_picture(&self, layer: LayerId) -> Result<Picture> {
+        self.picture(layer)
+            .ok_or_else(|| match self.index.contains_key(&layer) {
+                true => Error::Rejected(format!("layer {layer} has no pixels")),
+                false => Error::NotFound(format!("layer {layer}")),
+            })
+    }
+
+    /// A hash of a picture's tiles, which changes whenever its pixels do,
+    /// taken without reading them.
+    pub fn tiles_hash(&self, layer: LayerId) -> Result<Hash> {
+        self.require_picture(layer)?;
+        let mut hasher = blake3::Hasher::new();
+        for ((x, y), hash) in self.tiles(layer).into_iter().flatten() {
+            hasher.update(&x.to_le_bytes());
+            hasher.update(&y.to_le_bytes());
+            hasher.update(hash.as_bytes());
+        }
+        Ok(hasher.finalize().into())
+    }
+
     pub(crate) fn tiles(&self, layer: LayerId) -> Option<&TileMap> {
         self.tiles.get(&layer)
+    }
+
+    /// Opacity through the layer tree, before masks and blending. Hiding a
+    /// parent also hides every block inside it.
+    #[must_use]
+    pub fn opacity_at(&self, id: LayerId) -> f32 {
+        let Some((page, path)) = self.place(id) else {
+            return 0.0;
+        };
+        let page = &self.pages[&page];
+        (1..=path.len())
+            .map(|depth| {
+                let layer = page.at(&path[..depth]);
+                if layer.visible {
+                    f32::from(layer.opacity)
+                } else {
+                    0.0
+                }
+            })
+            .product()
     }
 
     /// The first of `layer` and the layers above it that is locked; `None`

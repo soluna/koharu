@@ -30,15 +30,14 @@ only.
   remaining pages.
 - **A stage never runs another.** A stage with nothing to do, such as
   recognition on a page of artwork, does nothing, and that isn't a failure.
-- **A model can overwrite anything,** the user's own edits included, and undo
-  is the way back. A lock is the exception: no stage writes a block that is
-  locked or in a locked layer, and detection leaves a locked layer with the
-  panels and balloons holding it, and adds no second block over a block it
-  leaves.
+- **Reprocessing can replace user edits.** Block stages leave locked,
+  hidden and fully transparent subtrees alone. Detection preserves the panels
+  and balloons holding protected layers and skips lettering over their blocks.
+  Undo restores the previous edit.
 - **A request that can't run fails at once**: no stages, detection on blocks, a
   stage other than inpainting on an area, or a page or block the project
   doesn't hold.
-- **What a run told** is kept in order as it's told, the last event saying how
+- **What a run told** is kept per project in order as it's told, the last event saying how
   it ended, so a caller that looks late still sees everything, as ComfyUI keeps
   a prompt's history [ComfyUI routes].
 - **Each run is traced**: a span from its queuing to its end, under whatever

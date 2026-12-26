@@ -84,10 +84,10 @@ impl Member {
     }
 
     /// The blocks of `project`'s page the task works on, in reading order,
-    /// but those locked or in a locked layer, which a run leaves as they are.
+    /// excluding hidden or locked subtrees.
     pub(crate) fn blocks<'p>(&self, project: &'p Project) -> Vec<(LayerId, &'p Block)> {
         let mut blocks = project.blocks(self.page).unwrap_or_default();
-        blocks.retain(|(id, _)| project.locked_at(*id).is_none());
+        blocks.retain(|(id, _)| project.locked_at(*id).is_none() && project.opacity_at(*id) > 0.0);
         if let Some(only) = &self.blocks {
             blocks.retain(|(id, _)| only.contains(id));
         }
@@ -127,7 +127,7 @@ impl Member {
 /// and neither it nor a layer it's in is locked: a lock can come on while the
 /// stage runs, and the scene refuses a page's whole edit for one locked write.
 pub(crate) fn writable(project: &Project, id: LayerId) -> Option<&Block> {
-    if project.locked_at(id).is_some() {
+    if project.locked_at(id).is_some() || project.opacity_at(id) == 0.0 {
         return None;
     }
     match &project.layer(id).ok()?.content {
