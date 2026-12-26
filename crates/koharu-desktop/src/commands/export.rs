@@ -11,7 +11,6 @@ use std::{
 };
 
 use anyhow::{Context as _, anyhow, ensure};
-use fs_err::File;
 use image::{
     ColorType, DynamicImage, Rgba, RgbaImage,
     codecs::{
@@ -25,7 +24,7 @@ use jxl_codec::{Channels, EncodeOptions, Quality, Samples};
 use koharu_agent::{failed, schema};
 use koharu_psd::Labels;
 use koharu_renderer::Renderer;
-use koharu_scene::{Background, PageId, Project, Session};
+use koharu_scene::{Background, PageId, Project, Revision, Session};
 use krilla::{Document, geom::Size, image::Image, page::PageSettings};
 use parking_lot::Mutex;
 use rayon::prelude::*;
@@ -36,6 +35,7 @@ use serde_json::Value;
 use specta::Type;
 use tauri::{State, Window};
 use tauri_runtime_cef::CefRuntime;
+use tempfile::NamedTempFile;
 
 use super::{Result, import::PDF_SCALE};
 use crate::app::App;
@@ -287,6 +287,7 @@ pub async fn export(
             pages.as_deref(),
             format,
             &destination,
+            None,
         )
     })
     .await??;
@@ -300,6 +301,8 @@ pub(crate) struct ExportArgs {
     /// images or PSDs are written into, made if it isn't there, or the
     /// `.cbz` or `.pdf` file itself.
     destination: PathBuf,
+    /// Require the reviewed project revision before writing any files.
+    expected_revision: Option<Revision>,
     /// The pages to export, which go out in the project's order whatever
     /// theirs; every page when left out.
     pages: Option<Vec<PageId>>,
@@ -337,6 +340,7 @@ impl Tool for Export {
         let tools = koharu_agent::project(context)?;
         let ExportArgs {
             destination,
+            expected_revision,
             pages,
             format,
         } = args;
@@ -364,6 +368,7 @@ impl Tool for Export {
                 pages.as_deref(),
                 format,
                 &destination,
+                expected_revision.as_ref(),
             )
             .map_err(|error| failed(format!("{error:#}")))
         })
@@ -387,8 +392,18 @@ fn write(
     pages: Option<&[PageId]>,
     format: ExportFormat,
     destination: &Path,
+    expected_revision: Option<&Revision>,
 ) -> anyhow::Result<Vec<String>> {
-    let project = session.lock().project();
+    let (project, revision) = {
+        let session = session.lock();
+        session.check_revision(expected_revision)?;
+        (session.project(), session.revision())
+    };
+    let checked = || {
+        let session = session.lock();
+        session.check_revision(Some(&revision))?;
+        anyhow::Ok(session)
+    };
     for page in pages.into_iter().flatten() {
         project.page(*page)?;
     }
@@ -406,7 +421,7 @@ fn write(
         .map(|(index, &page)| (format!("{:0digits$}", index + 1), page));
     let passing = renderer.passing();
     let draw = |page| -> anyhow::Result<RgbaImage> {
-        let frame = passing.render(&session.lock(), page)?;
+        let frame = passing.render(&*checked()?, page)?;
         Ok(frame.rasterize()?.image)
     };
     let join = |run: &Run| -> anyhow::Result<RgbaImage> {
@@ -422,17 +437,19 @@ fn write(
         }
         Ok(strip)
     };
-    if format.extension().is_none() {
+    // Encode beside the destination. A conflict while rendering or encoding
+    // drops all temporary paths, including a partially written archive.
+    let folder = if format.extension().is_none() {
         fs_err::create_dir_all(destination)?;
-    }
-    let mut written = Vec::new();
-    // The files before a page that fails stay in the folder, so the failure
-    // names them.
+        destination
+    } else {
+        destination.parent().context("missing export folder")?
+    };
+    let mut pending = Vec::new();
     let mut file = |name: String, bytes: anyhow::Result<Vec<u8>>| {
-        bytes
-            .and_then(|bytes| Ok(fs_err::write(destination.join(&name), bytes)?))
-            .with_context(|| format!("wrote {written:?}, then failed on {name}"))?;
-        written.push(name);
+        let mut output = NamedTempFile::new_in(folder)?;
+        output.write_all(&bytes.with_context(|| format!("encoding {name}"))?)?;
+        pending.push((output.into_temp_path(), folder.join(name)));
         anyhow::Ok(())
     };
     match format {
@@ -460,7 +477,7 @@ fn write(
             let mut taken = HashSet::new();
             for (number, page) in pages {
                 let name = project.page(page)?.name.as_deref();
-                let psd = koharu_psd::export(&session.lock(), renderer, page, &labels);
+                let psd = koharu_psd::export(&*checked()?, renderer, page, &labels);
                 file(
                     page_file(&number, name, "psd", &mut taken),
                     psd.map_err(Into::into),
@@ -469,7 +486,7 @@ fn write(
         }
         ExportFormat::Cbz(format) => {
             let runs = runs(&project, pages, format)?;
-            let mut archive = ::zip::ZipWriter::new(File::create(destination)?);
+            let mut archive = ::zip::ZipWriter::new(NamedTempFile::new_in(folder)?);
             // Already-compressed images gain nothing from deflate.
             let options = ::zip::write::SimpleFileOptions::default()
                 .compression_method(::zip::CompressionMethod::Stored);
@@ -484,8 +501,7 @@ fn write(
                     archive.write_all(&image?)?;
                 }
             }
-            archive.finish()?;
-            written.extend(file_name(destination));
+            pending.push((archive.finish()?.into_temp_path(), destination.to_owned()));
         }
         ExportFormat::Pdf => {
             let mut document = Document::new();
@@ -500,9 +516,19 @@ fn write(
                     .surface()
                     .draw_image(Image::from_rgba8(image.into_raw(), width, height), size);
             }
-            fs_err::write(destination, document.finish()?)?;
-            written.extend(file_name(destination));
+            let mut output = NamedTempFile::new_in(folder)?;
+            output.write_all(&document.finish()?)?;
+            pending.push((output.into_temp_path(), destination.to_owned()));
         }
+    }
+    // Only renames hold the session lock. Files already published remain
+    // in place if a later rename encounters a filesystem error.
+    let _guard = checked()?;
+    let mut written = Vec::new();
+    for (temp, path) in pending {
+        temp.persist(&path)
+            .with_context(|| format!("wrote {written:?}, then failed on {}", path.display()))?;
+        written.extend(file_name(&path));
     }
     Ok(written)
 }
@@ -595,4 +621,78 @@ fn page_file(
         file = format!("{stem}-{copy}.{extension}");
     }
     file
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Cursor, Read as _};
+
+    use koharu_scene::{Edit, Hash, Meta, Op};
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn chapter_export_keeps_page_order_joins_strips_and_refuses_stale_replacements()
+    -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut session = Session::create(dir.path().join("chapter.khr"), Meta::default())?;
+        let old = session.revision();
+        let mut ops = Vec::new();
+        for index in 0..11 {
+            let mut bytes = Vec::new();
+            let scan = RgbaImage::from_fn(16, 32, |_, y| Rgba([index, y as u8, 0, 255]));
+            scan.write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)?;
+            let hash = Hash::of(&bytes);
+            ops.push(Op::AddFile { bytes });
+            if index < 10 {
+                ops.push(serde_json::from_value(
+                    json!({"op":"add_page","index":index,"background":hash}),
+                )?);
+            } else {
+                for part in 0..2 {
+                    ops.push(serde_json::from_value(
+                        json!({"op":"add_page","index":index+part,"background":hash,
+                        "region":{"x":0,"y":16*part,"width":16,"height":16}}),
+                    )?);
+                }
+            }
+        }
+        session.apply(Edit {
+            label: "chapter".into(),
+            ops,
+        })?;
+        let mut pages: Vec<_> = session.project().pages().map(|p| p.id).collect();
+        assert_eq!(pages.len(), 12);
+        pages.reverse();
+        let current = session.revision();
+        let session = Mutex::new(session);
+        let path = dir.path().join("chapter.cbz");
+        let export = |revision: &Revision| {
+            write(
+                &session,
+                &Renderer::new(),
+                Some(&pages),
+                ExportFormat::Cbz(ImageFormat::Png),
+                &path,
+                Some(revision),
+            )
+        };
+        assert_eq!(export(&current)?, ["chapter.cbz"]);
+        let bytes = fs_err::read(&path)?;
+        assert!(export(&old).is_err());
+        assert_eq!(bytes, fs_err::read(&path)?);
+        let mut archive = ::zip::ZipArchive::new(Cursor::new(bytes))?;
+        assert_eq!(archive.len(), 11);
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index)?;
+            assert_eq!(entry.name()?, format!("{:03}.png", index + 1));
+            let mut png = Vec::new();
+            entry.read_to_end(&mut png)?;
+            let scan = image::load_from_memory(&png)?.to_rgba8();
+            assert_eq!(scan.dimensions(), (16, 32));
+            assert_eq!(scan[(0, 31)], Rgba([index as u8, 31, 0, 255]));
+        }
+        Ok(())
+    }
 }
