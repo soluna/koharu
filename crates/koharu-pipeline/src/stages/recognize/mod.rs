@@ -8,14 +8,14 @@ mod model;
 mod paddle_ocr_vl;
 
 use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage};
-use koharu_scene::{LayerId, Op, Rect};
+use koharu_scene::{LayerId, Op, Project, Rect};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::{Instrument as _, info_span};
 
 pub use self::model::Recognizer;
 use self::{model::Model, paddle_ocr_vl::PaddleOcrVl};
-use super::{Member, Task, action, key, writable};
+use super::{Member, Task, action, key, unchanged};
 use crate::{PipelineConfig, Stage};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -45,8 +45,8 @@ pub(crate) async fn recognize(task: &Task, config: &PipelineConfig) -> anyhow::R
         for member in members {
             let _span =
                 info_span!("read", stage = %Stage::Recognize, page = member.index + 1).entered();
-            if let Some(crops) = crops(&member)? {
-                read.push((member, crops));
+            if let Some((before, crops)) = crops(&member)? {
+                read.push(((member, before), crops));
             }
         }
         Ok(read)
@@ -55,11 +55,12 @@ pub(crate) async fn recognize(task: &Task, config: &PipelineConfig) -> anyhow::R
     if read.is_empty() {
         return Ok(());
     }
-    let (members, crops): (Vec<Member>, Vec<Crops>) = read.into_iter().unzip();
+    let (pages, crops): (Vec<_>, Vec<Crops>) = read.into_iter().unzip();
+    let members: Vec<_> = pages.iter().map(|(member, _)| member).collect();
     let key = key(Stage::Recognize, config).expect("a recognizer is Koharu's");
     let model = config.recognizer.model;
     let reading = task
-        .inference(&members.iter().collect::<Vec<_>>(), move |models| {
+        .inference(&members, move |models| {
             let recognizer = match models.get(&key, |device| model::load(model, device))? {
                 Model::Torch(recognizer) => recognizer,
                 Model::PaddleOcrVl(ocr) => return Ok(Reading::ToDo(ocr.clone(), crops)),
@@ -85,21 +86,21 @@ pub(crate) async fn recognize(task: &Task, config: &PipelineConfig) -> anyhow::R
         .await?;
     match reading {
         Reading::Done(texts) => {
-            for (member, texts) in members.iter().zip(texts) {
-                write(member, model, texts).await?;
+            for ((member, before), texts) in pages.into_iter().zip(texts) {
+                write(&member, before, model, texts).await?;
             }
         }
         // It takes so long over a page that each is written as it's read, and
         // the other stages go on meanwhile, as they do beside a local
         // translation.
         Reading::ToDo(ocr, crops) => {
-            for (member, crops) in members.iter().zip(crops) {
+            for ((member, before), crops) in pages.into_iter().zip(crops) {
                 let span = info_span!("ocr", crops = crops.len());
                 let texts = tokio::select! {
                     texts = ocr.read(crops).instrument(span) => texts?,
                     () = member.cancel.cancelled() => continue,
                 };
-                write(member, model, texts).await?;
+                write(&member, before, model, texts).await?;
             }
         }
     }
@@ -107,14 +108,20 @@ pub(crate) async fn recognize(task: &Task, config: &PipelineConfig) -> anyhow::R
 }
 
 /// Writes the `texts` `model` read on `member`'s page to their blocks.
-async fn write(member: &Member, model: Recognizer, texts: Texts) -> anyhow::Result<()> {
+async fn write(
+    member: &Member,
+    before: Project,
+    model: Recognizer,
+    texts: Texts,
+) -> anyhow::Result<()> {
     member
-        .apply(Stage::Recognize, move |session| {
+        .apply(Stage::Recognize, move |session, conflicts| {
             let project = session.project();
             let name = model.to_string();
             let mut ops = Vec::new();
             for (block, text) in texts {
-                if writable(&project, block).is_none() {
+                if unchanged(&before, &project, block).is_none() {
+                    conflicts.insert(block);
                     continue;
                 }
                 ops.push(Op::UpdateLayer {
@@ -135,7 +142,7 @@ async fn write(member: &Member, model: Recognizer, texts: Texts) -> anyhow::Resu
 
 /// Each of the page's blocks the task works on, and the scan inside its
 /// source's frame; `None` when there's none.
-fn crops(member: &Member) -> anyhow::Result<Option<Crops>> {
+fn crops(member: &Member) -> anyhow::Result<Option<(Project, Crops)>> {
     let Some((project, scan)) = member.scan()? else {
         return Ok(None);
     };
@@ -147,7 +154,7 @@ fn crops(member: &Member) -> anyhow::Result<Option<Crops>> {
             .unwrap_or_default()
             .into_iter()
             .filter_map(|(id, block)| {
-                let tiles = session.tiles(block.mask.id, None).ok()?;
+                let tiles = session.tiles_in(&project, block.mask.id, None).ok()?;
                 let (rect, mask) = tiles.coverage(width, height)?;
                 Some((id, rect, mask))
             })
@@ -165,7 +172,7 @@ fn crops(member: &Member) -> anyhow::Result<Option<Crops>> {
             Some((id, DynamicImage::ImageRgb8(crop)))
         })
         .collect();
-    Ok((!crops.is_empty()).then_some(crops))
+    Ok((!crops.is_empty()).then_some((project, crops)))
 }
 
 /// Blanks in `crop`, the scan over `rect`, the pixels of the other blocks'
@@ -211,5 +218,65 @@ fn blank(crop: &mut RgbImage, rect: Rect, own: LayerId, masks: &[(LayerId, Rect,
         if others.get_pixel(x, y)[0] != 0 && mine.get_pixel(x, y)[0] == 0 {
             *pixel = Rgb(median);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use koharu_scene::{Edit, Session};
+    use parking_lot::Mutex;
+    use petgraph::stable_graph::NodeIndex;
+    use tokio_util::sync::CancellationToken;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn ocr_preserves_corrections_made_after_cropping() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut session = Session::create(dir.path().join("ocr.khr"), Default::default())?;
+        let change = session.apply(Edit {
+            label: "seed".into(),
+            ops: serde_json::from_value(json!([
+                {"op":"add_page","id":"$p","index":0,"size":{"width":64,"height":64}},
+                {"op":"add_layer","page":"$p","index":0,"layer":{"kind":"block","source":{}}},
+                {"op":"add_layer","page":"$p","index":1,"layer":{"kind":"block","source":{}}}
+            ]))?,
+        })?;
+        let page = change.pages.added[0];
+        let before = session.project();
+        let blocks = before.blocks(page)?;
+        let (edited, other) = (blocks[0].0, blocks[1].0);
+        session.apply(Edit {
+            label: "correct".into(),
+            ops: vec![Op::UpdateLayer {
+                layer: edited.into(),
+                patch: json!({"source":{"content":"manual"}}),
+            }],
+        })?;
+        let member = Member {
+            run: crate::RunId(0),
+            job: NodeIndex::new(0),
+            page,
+            index: 0,
+            blocks: None,
+            require_translation: false,
+            baseline: None,
+            writes: Default::default(),
+            session: Arc::new(Mutex::new(session)),
+            cancel: CancellationToken::new(),
+            started: Default::default(),
+        };
+        let texts = vec![(edited, "stale".into()), (other, "fresh".into())];
+        write(&member, before, Recognizer::default(), texts).await?;
+        let now = member.session.lock().project();
+        let blocks = now.blocks(page)?;
+        assert!(member.writes.lock().conflicts.contains(&edited));
+        assert_eq!(blocks[0].1.source.content.text(), "manual");
+        assert_eq!(blocks[1].1.source.content.text(), "fresh");
+        assert!(!now.layer(edited)?.attributes.contains_key("c2pa"));
+        assert!(now.layer(other)?.attributes["c2pa"].contains_key("ocr"));
+        Ok(())
     }
 }

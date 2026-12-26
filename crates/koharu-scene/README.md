@@ -530,6 +530,12 @@ agent.
   unknown kind, missing pixels, or a file that isn't a project fails to open,
   and the file is left as it was. The tree's rules, which kind holds which, are
   kept by the edits and not checked again.
+- **Empty scans in 1.8.0.** The optional page field `text_check` holds
+  `no_detections` after an empty detection pass or `no_text` after visual
+  confirmation. `set_text_check` accepts either value or null on a page.
+  Changing the scan or adding a lettering clears the check. Older project
+  pages begin unchecked. This addition uses the transactional first-write
+  upgrade and needs no table changes.
 - **Versioning.** The project `version` is a SemVer version [SemVer] and
   changes only when the core does. A new layer kind or core property raises the
   minor version, and a reader opens any version up to its own with the same

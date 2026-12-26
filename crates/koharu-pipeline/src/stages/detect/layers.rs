@@ -13,7 +13,7 @@ use kurbo::{Affine, Point, Shape as _};
 use serde_json::{Value, json};
 
 use super::{
-    Detection,
+    Container, Detection, Kept,
     tree::{Node, Part, Tree},
 };
 use crate::stages::action;
@@ -100,11 +100,11 @@ pub(super) fn additions(
     typography: &[Option<Typography>],
     kernels: &[Option<Kernels>],
     masks: Vec<Option<Grown>>,
-    kept: &[kurbo::Rect],
+    kept: Kept,
     (page, at): (PageId, usize),
     model: &str,
 ) -> Result<Vec<Op>> {
-    let tree = Tree::new(layout, kept);
+    let tree = Tree::new(layout, &kept.blocks);
     let mut adding = Adding {
         layout,
         typography,
@@ -114,6 +114,7 @@ pub(super) fn additions(
         model,
         ops: Vec::new(),
         labels: 0,
+        kept,
     };
     adding.add(&tree.top, None, at)?;
     Ok(adding.ops)
@@ -128,13 +129,31 @@ struct Adding<'a> {
     model: &'a str,
     ops: Vec<Op>,
     labels: usize,
+    kept: Kept,
 }
 
 impl Adding<'_> {
     /// Adds `nodes` inside `parent`, or to the page, from index `first` on.
-    fn add(&mut self, nodes: &[Node], parent: Option<&str>, first: usize) -> Result<()> {
-        for (index, node) in (first..).zip(nodes) {
-            let label = format!("d{}", self.labels);
+    fn add(&mut self, nodes: &[Node], parent: Option<&str>, mut index: usize) -> Result<()> {
+        for node in nodes {
+            let existing = match node.part {
+                Part::Panel(at) => {
+                    let [x0, y0, x1, y1] = self.layout.panels[at].bbox.map(f64::from);
+                    matching(&mut self.kept.panels, kurbo::Rect::new(x0, y0, x1, y1))
+                }
+                Part::Bubble(at) => matching(
+                    &mut self.kept.balloons,
+                    self.layout.bubbles[at].outline.bounding_box(),
+                ),
+                Part::Lettering(_) => None,
+            };
+            if let Some(container) = existing {
+                if let Some((id, at)) = container.insert {
+                    self.add(&node.children, Some(&id.to_string()), at)?;
+                }
+                continue;
+            }
+            let label = format!("$d{}", self.labels);
             self.labels += 1;
             let scored = |score| Detection {
                 score,
@@ -179,9 +198,9 @@ impl Adding<'_> {
             });
             self.ops.push(serde_json::from_value(json!({
                 "op": "add_layer",
-                "id": format!("${label}"),
+                "id": label,
                 "page": self.page,
-                "parent": parent.map(|parent| format!("${parent}")),
+                "parent": parent,
                 "index": index,
                 "layer": layer,
             }))?);
@@ -189,15 +208,32 @@ impl Adding<'_> {
                 && let Some((rect, pixels)) = self.masks[at].take()
             {
                 self.ops.push(Op::WritePixels {
-                    layer: Ref::try_from(format!("${label}.mask")).map_err(anyhow::Error::msg)?,
+                    layer: Ref::try_from(format!("{label}.mask")).map_err(anyhow::Error::msg)?,
                     rect,
                     pixels,
                 });
             }
             self.add(&node.children, Some(&label), 0)?;
+            index += 1;
         }
         Ok(())
     }
+}
+
+/// Match each retained outline at most once. Intersection over union lets
+/// small shifts through without merging a small inset with its enclosing panel.
+fn matching(kept: &mut Vec<Container>, bounds: kurbo::Rect) -> Option<Container> {
+    let (at, _) = kept
+        .iter()
+        .enumerate()
+        .map(|(at, old)| {
+            let overlap = old.bounds.intersect(bounds).area();
+            let union = old.bounds.area() + bounds.area() - overlap;
+            (at, overlap / union)
+        })
+        .filter(|(_, score)| *score > 0.5)
+        .max_by(|a, b| a.1.total_cmp(&b.1))?;
+    Some(kept.remove(at))
 }
 
 /// The kernels as a block keeps them: to three places, without those under

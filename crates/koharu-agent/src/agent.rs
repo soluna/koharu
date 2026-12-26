@@ -47,7 +47,9 @@ const PROMPT: &str = indoc! {"
     If needed, create or open the requested project first. Wait for each dependent tool result before continuing. Use the current revision for writes. On a conflict, inspect the changes before retrying.
     Use the provided tools whenever the user asks to inspect or change the project. Never claim a change succeeded unless its tool result says it succeeded.
     Only scene edits have undo history. Never delete a project without explicit user confirmation for that project. Continue until the request is complete or cannot be completed.
-    Do not invent identifiers. Preserve artwork and existing authored content unless the user asks to change them."};
+    Do not invent identifiers. Preserve artwork and existing authored content unless the user asks to change them.
+    To continue a chapter, call wait with no run, then review_project with plan=true over the requested pages. Check the project ID and any failed events, even on done runs. Describe the planned work and respect exclusions. Use run with resume=true, expected_revision and one stage at a time. Target explicit pages for detect only after checking the original, and explicit planned blocks for recognize, translate or inpaint. Wait for the run to end and refresh the plan between stages. Inspect conflicts and unchanged results instead of repeating them.
+    Inspect the original for missed text and compare before accepting repairs. A page marked no_detections needs inspection. Only record set_text_check with result no_text after confirming the scan has no text. For annotate, keep the artwork and add a separate text layer with id $note, then set the block's koharu disposition to {\"annotate\":\"$note\"} in that edit. Preview the layout first. Report unresolved page and block IDs and which pages still need visual checks. Use the reviewed revision for requested exports."};
 
 /// `[agent]`: the agent's model and how much it reasons.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]

@@ -51,6 +51,7 @@ impl Run<'_, '_> {
                 id,
                 size,
                 background,
+                text_check: None,
                 name: name.map(str::to_owned),
                 layers: Vec::new(),
             },
@@ -95,11 +96,15 @@ impl Run<'_, '_> {
                 ));
             }
         }
-        self.project
+        let page = self
+            .project
             .pages
             .get_mut(&id)
-            .expect("the page was just found")
-            .background = background.copied();
+            .expect("the page was just found");
+        if page.background.as_ref() != background {
+            page.text_check = None;
+            page.background = background.copied();
+        }
         Ok(())
     }
 

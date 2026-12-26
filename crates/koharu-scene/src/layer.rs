@@ -82,7 +82,25 @@ pub(crate) fn part<C: Default>() -> Layer<C> {
     }
 }
 
+/// Editorial exceptions are stored as ordinary attributes. An unknown
+/// decision protects the block until a person or agent resolves it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Disposition {
+    Preserve,
+    Annotate(LayerId),
+    Review,
+    #[serde(skip)]
+    Invalid,
+}
+
 impl Layer {
+    #[must_use]
+    pub fn disposition(&self) -> Option<Disposition> {
+        let value = self.attributes.get("koharu")?.get("disposition")?;
+        Some(serde_json::from_value(value.clone()).unwrap_or(Disposition::Invalid))
+    }
+
     pub(crate) fn new(id: LayerId, new: NewLayer) -> Self {
         let container = matches!(
             new.content,

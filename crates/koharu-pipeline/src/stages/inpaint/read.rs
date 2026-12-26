@@ -23,12 +23,12 @@ pub(super) fn blocks(member: &Member) -> Result<Option<Work>> {
     if member.blocks.as_deref() == Some(&[]) {
         return Ok(None);
     }
-    let Some((_, scan)) = member.scan()? else {
+    let Some((project, scan)) = member.scan()? else {
         return Ok(None);
     };
     let mut image = scan.to_rgb8();
     let (width, height) = image.dimensions();
-    let (project, mut cleanups, left) = cleanups(member, width, height)?;
+    let (mut cleanups, left) = cleanups(member, &project, width, height)?;
     if cleanups.is_empty() {
         return Ok(None);
     }
@@ -38,7 +38,11 @@ pub(super) fn blocks(member: &Member) -> Result<Option<Work>> {
         image,
         mask,
         regions,
-        target: Target::Blocks(cleanups),
+        target: Target::Blocks {
+            before: project,
+            cleanups,
+            require_translation: member.require_translation,
+        },
         windows: Vec::new(),
     }))
 }
@@ -68,27 +72,37 @@ pub(super) fn area(member: &Member, area: &Area) -> Result<Option<Work>> {
     }))
 }
 
-/// The project as it is once the scan is decoded, and its page's blocks with
-/// a mask: each the run cleans, with its mask's coverage and its clean-up's
-/// tiles, and the masks of the others, whose lettering the run leaves on the
-/// scan. A clean-up locked by itself is left.
+/// The page's blocks with a mask: each the run cleans, with its coverage and
+/// its clean-up's tiles, and the masks of the others, whose lettering the run
+/// leaves on the scan. A clean-up locked by itself is left.
 fn cleanups(
     member: &Member,
+    project: &Project,
     width: u32,
     height: u32,
-) -> Result<(Project, Vec<Cleanup>, GrayImage)> {
+) -> Result<(Vec<Cleanup>, GrayImage)> {
     let session = member.session.lock();
-    let project = session.project();
+    let sfx = member
+        .require_translation
+        .then(|| crate::load_project_profile(session.path()))
+        .transpose()?
+        .map(|profile| profile.sfx);
     let cleaned: Vec<LayerId> = member
-        .blocks(&project)
+        .blocks(project)
         .into_iter()
-        .filter(|(_, block)| !block.cleanup.locked)
+        .filter(|(id, block)| {
+            if sfx.is_some_and(|sfx| !crate::stages::translate::replaceable(block, sfx)) {
+                member.writes.lock().conflicts.insert(*id);
+                return false;
+            }
+            !block.cleanup.locked
+        })
         .map(|(id, _)| id)
         .collect();
     let mut cleanups = Vec::new();
     let mut left = GrayImage::new(width, height);
     for (id, block) in project.blocks(member.page).unwrap_or_default() {
-        let tiles = session.tiles(block.mask.id, None)?;
+        let tiles = session.tiles_in(project, block.mask.id, None)?;
         let Some((rect, mask)) = tiles.coverage(width, height) else {
             continue;
         };
@@ -99,15 +113,14 @@ fn cleanups(
         cleanups.push(Cleanup {
             block: id,
             cleanup: block.cleanup.id,
-            visible: block.cleanup.visible,
-            old: session.tiles(block.cleanup.id, None)?,
+            old: session.tiles_in(project, block.cleanup.id, None)?,
             rect,
             mask,
             fill: None,
             region: None,
         });
     }
-    Ok((project, cleanups, left))
+    Ok((cleanups, left))
 }
 
 /// Runs the fill tiers over `image`, recording each tier that filled a
@@ -237,6 +250,106 @@ mod tests {
     use super::*;
     use crate::RunId;
 
+    #[test]
+    fn stale_repairs_are_skipped_per_block() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut session = Session::create(dir.path().join("repairs.khr"), Default::default())?;
+        let rect = Rect {
+            x: 1,
+            y: 1,
+            width: 1,
+            height: 1,
+        };
+        let mut seed = vec![json!({
+            "op":"add_page","id":"$p","index":0,"size":{"width":64,"height":64}
+        })];
+        for index in 0..6 {
+            seed.push(json!({
+                "op":"add_layer","id":format!("$b{index}"),"page":"$p","index":index,
+                "layer":{"kind":"block","source":{},"translation":{"content":"Cat"}}
+            }));
+            seed.push(json!({
+                "op":"write_pixels","layer":format!("$b{index}.mask"),"rect":rect,"pixels":[255]
+            }));
+        }
+        let change = session.apply(Edit {
+            label: "seed".into(),
+            ops: serde_json::from_value(json!(seed))?,
+        })?;
+        let page = change.pages.added[0];
+        let before = session.project();
+        let blocks = before.blocks(page)?;
+        let member = Member {
+            run: RunId(0),
+            job: NodeIndex::new(0),
+            page,
+            index: 0,
+            blocks: None,
+            require_translation: true,
+            baseline: None,
+            writes: Default::default(),
+            session: Arc::new(Mutex::new(session)),
+            cancel: CancellationToken::new(),
+            started: Default::default(),
+        };
+        let (repairs, mask) = cleanups(&member, &before, 64, 64)?;
+        assert_eq!(repairs.len(), 6);
+        let work = Work {
+            image: RgbImage::from_pixel(64, 64, Rgb([0, 0, 255])),
+            mask,
+            regions: Vec::new(),
+            target: Target::Blocks {
+                before: before.clone(),
+                cleanups: repairs,
+                require_translation: true,
+            },
+            windows: Vec::new(),
+        };
+        let mut session = member.session.lock();
+        session.apply(Edit {
+            label: "revise".into(),
+            ops: serde_json::from_value(json!([
+                {"op":"write_pixels","layer":blocks[0].1.cleanup.id,"rect":rect,"pixels":[255,0,0,255]},
+                {"op":"write_pixels","layer":blocks[1].1.mask.id,"rect":rect,"pixels":[0]},
+                {"op":"update_layer","layer":blocks[2].0,"patch":{"translation":null}},
+                {"op":"update_layer","layer":blocks[3].0,"patch":{"mask":{"visible":false}}},
+                {"op":"update_layer","layer":blocks[4].0,"patch":{"cleanup":{"locked":true}}}
+            ]))?,
+        })?;
+        // A change after translation but before the cleanup starts must
+        // be detected as well as a change during inference.
+        member.writes.lock().translation = Some(before.clone());
+        let edited = session.project();
+        let candidates = member.blocks(&edited);
+        assert_eq!(
+            candidates.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            [blocks[5].0]
+        );
+        assert_eq!(member.writes.lock().conflicts.len(), 5);
+        member.writes.lock().conflicts.clear();
+        let ops = super::super::write::ops(
+            &session,
+            page,
+            work,
+            crate::Onto::New,
+            &json!({}),
+            "",
+            &mut member.writes.lock().conflicts,
+        )?;
+        assert_eq!(member.writes.lock().conflicts.len(), 5);
+        session.apply(Edit {
+            label: "repair".into(),
+            ops,
+        })?;
+        let pixel = |i: usize| session.pixels(blocks[i].1.cleanup.id, rect);
+        assert_eq!(pixel(0)?, [255, 0, 0, 255]);
+        for i in 1..5 {
+            assert_eq!(pixel(i)?, [0; 4]);
+        }
+        assert_eq!(pixel(5)?, [0, 0, 255, 255]);
+        Ok(())
+    }
+
     /// The Remove brush fills over its page as drawn: a raster painted over
     /// the scan shows to the model, as an earlier removal does, while a
     /// block's translation doesn't.
@@ -305,6 +418,9 @@ mod tests {
             page,
             index: 0,
             blocks: None,
+            require_translation: false,
+            baseline: None,
+            writes: Default::default(),
             session: Arc::new(Mutex::new(session)),
             cancel: CancellationToken::new(),
             started: Default::default(),

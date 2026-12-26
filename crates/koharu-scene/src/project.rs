@@ -44,6 +44,15 @@ pub struct Meta {
     pub styles: OrdMap<Kernel, OrdMap<Script, Face>>,
 }
 
+/// What is known about a scan with no lettering layers. A detector's
+/// empty result still needs a look at the original.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TextCheck {
+    NoDetections,
+    NoText,
+}
+
 /// A page: its size, the scan under it, and its layers with everything
 /// inside them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
@@ -52,6 +61,8 @@ pub struct Page {
     pub id: PageId,
     pub size: Size,
     pub background: Option<Background>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_check: Option<TextCheck>,
     /// The name of the file the page was made from, without its extension,
     /// or for a PDF's page that name and the page's number, which a folder
     /// export can name the page's file after. None when no file named it.
@@ -357,6 +368,12 @@ impl Project {
             })
     }
 
+    /// A hidden or moved repair can still contain authored pixels.
+    #[must_use]
+    pub fn has_pixels(&self, layer: LayerId) -> bool {
+        self.tiles(layer).is_some_and(|tiles| !tiles.is_empty())
+    }
+
     /// A hash of a picture's tiles, which changes whenever its pixels do,
     /// taken without reading them.
     pub fn tiles_hash(&self, layer: LayerId) -> Result<Hash> {
@@ -413,11 +430,15 @@ impl Project {
         for id in ids(slice::from_ref(&layer)) {
             self.index.insert(id, page);
         }
-        self.pages
-            .get_mut(&page)
-            .expect("an op's page exists")
-            .list_mut(list)
-            .insert(index, layer);
+        let page = self.pages.get_mut(&page).expect("an op's page exists");
+        if page.text_check.is_some()
+            && depth_first(slice::from_ref(&layer))
+                .iter()
+                .any(|item| matches!(item.content, Content::Block(_) | Content::Text(_)))
+        {
+            page.text_check = None;
+        }
+        page.list_mut(list).insert(index, layer);
     }
 
     /// Takes the layer at `path` on `page` out, with everything inside it,

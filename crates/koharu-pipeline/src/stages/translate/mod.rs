@@ -47,7 +47,7 @@ pub use self::{
         save_project_profile, sidecar_path,
     },
 };
-use super::{Member, Stopped, Task, action, key, writable};
+use super::{Member, Stopped, Task, action, key, unchanged as unchanged_block};
 use crate::{PipelineConfig, Stage};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -140,12 +140,6 @@ fn system_with_profile(
     } {
         sections.push(honorifics.to_owned());
     }
-    if profile.sfx == SfxPolicy::Annotate {
-        sections.push(
-            "SFX policy: translate dialogue normally and annotate sound effects concisely with their meaning or effect."
-                .to_owned(),
-        );
-    }
     let project_instructions = profile.instructions.trim();
     if !project_instructions.is_empty() {
         sections.push(project_instructions.to_owned());
@@ -175,8 +169,8 @@ fn target<'de, D: Deserializer<'de>>(deserializer: D) -> Result<LanguageIdentifi
 /// A page's texts, the page as a JPEG in base 64 when the model sees it, and
 /// the pages before it.
 struct Page {
-    /// Each block and its source's language.
-    blocks: Vec<(LayerId, LanguageIdentifier)>,
+    before: Project,
+    blocks: Vec<LayerId>,
     texts: Vec<String>,
     image: Option<String>,
     history: Vec<Exchange>,
@@ -239,7 +233,7 @@ pub(crate) async fn translate(
         .into_iter()
         .zip(page.texts)
         .zip(translations)
-        .map(|(((block, source), source_text), text)| {
+        .map(|((block, source_text), text)| {
             let text = if normalize_zh && text.trim() != source_text.trim() {
                 normalize::normalize_chinese_text(&text, &profile.punctuation)
             } else {
@@ -247,7 +241,6 @@ pub(crate) async fn translate(
             };
             Translated {
                 block,
-                source,
                 text,
                 placed: None,
             }
@@ -256,22 +249,31 @@ pub(crate) async fn translate(
     // Placing measures the texts, which waits for a font that isn't in yet,
     // so it's done before the project is held to write them.
     let (read, target) = (member.clone(), translator.target.clone());
-    let translated = tokio::task::spawn_blocking(move || {
+    let before = page.before;
+    let (before, translated) = tokio::task::spawn_blocking(move || -> Result<_> {
         let _span = info_span!("place", stage = %Stage::Translate, page = read.index + 1).entered();
         let project = read.session.lock().project();
-        placed(&project, read.page, translated, &target)
+        let placed = placed(&before, &project, read.page, translated, &target)?;
+        Ok((before, placed))
     })
     .await??;
-    let replacements = translated
-        .iter()
-        .filter_map(|each| each.placed.as_ref().map(|_| each.block))
-        .collect();
     member
-        .apply(Stage::Translate, move |session| {
-            Ok(written(&session.project(), translated, &translator))
+        .apply_with_result(Stage::Translate, move |session, conflicts| {
+            let sfx = load_project_profile(session.path())?.sfx;
+            Ok(written(
+                &before,
+                &session.project(),
+                translated,
+                &translator,
+                sfx,
+                conflicts,
+            ))
         })
-        .await?;
-    Ok(replacements)
+        .await
+}
+
+pub(super) fn replaceable(block: &Block, sfx: SfxPolicy) -> bool {
+    block.role != Role::Sfx || sfx == SfxPolicy::Translate
 }
 
 /// The page's texts the task works on, the page itself when the model sees
@@ -290,22 +292,25 @@ fn page(
         Some((project, scan)) => (project, Some(sight(&scan)?)),
         None => (member.session.lock().project(), None),
     };
-    let keep_sfx = profile.sfx == SfxPolicy::KeepOriginal;
     let (blocks, texts): (Vec<_>, Vec<_>) = member
         .blocks(&project)
         .into_iter()
-        .filter(|(_, block)| !(keep_sfx && block.role == Role::Sfx))
-        .map(|(id, block)| {
-            let text = block.source.content.text();
-            ((id, block.source.language.clone()), text)
+        .filter(|(id, block)| {
+            let eligible = replaceable(block, profile.sfx);
+            if !eligible && member.baseline.is_some() {
+                member.writes.lock().conflicts.insert(*id);
+            }
+            eligible
         })
+        .map(|(id, block)| (id, block.source.content.text()))
         .filter(|(_, text)| !text.trim().is_empty())
         .unzip();
     Ok((!texts.is_empty()).then(|| Page {
         blocks,
         texts,
         image,
-        history: conversation::history(&project, member.page, target),
+        history: conversation::history(&project, member.page, target, profile.sfx),
+        before: project,
     }))
 }
 
@@ -330,8 +335,6 @@ fn sight(scan: &image::DynamicImage) -> Result<String> {
 /// A block's new translation.
 struct Translated {
     block: LayerId,
-    /// Its source's language.
-    source: LanguageIdentifier,
     text: String,
     /// The patch placing it, unless it isn't written.
     placed: Option<Value>,
@@ -345,6 +348,7 @@ fn unchanged(block: &Block, text: &str) -> bool {
 
 /// `translated` placed on `page`, as it is now.
 fn placed(
+    before: &Project,
     project: &Project,
     page: PageId,
     mut translated: Vec<Translated>,
@@ -354,7 +358,8 @@ fn placed(
         .iter()
         .filter(|each| {
             !each.text.trim().is_empty()
-                && writable(project, each.block).is_some_and(|block| !unchanged(block, &each.text))
+                && unchanged_block(before, project, each.block)
+                    .is_some_and(|block| !unchanged(block, &each.text))
         })
         .map(|each| (each.block, each.text.clone()))
         .collect();
@@ -372,12 +377,22 @@ fn placed(
 
 /// The ops writing each block's translation, as it's placed, into the project
 /// as it is now.
-fn written(project: &Project, translated: Vec<Translated>, config: &TranslatorConfig) -> Vec<Op> {
+fn written(
+    before: &Project,
+    project: &Project,
+    translated: Vec<Translated>,
+    config: &TranslatorConfig,
+    sfx: SfxPolicy,
+    conflicts: &mut std::collections::BTreeSet<LayerId>,
+) -> (Vec<Op>, Vec<LayerId>) {
+    let mut replacements = Vec::new();
     let target = &config.target;
     let mut ops = Vec::new();
     for each in translated {
         let block = each.block;
-        let Some(found) = writable(project, block) else {
+        let Some(found) = unchanged_block(before, project, block).filter(|b| replaceable(b, sfx))
+        else {
+            conflicts.insert(block);
             continue;
         };
         let Some(placed) = each.placed else {
@@ -389,6 +404,7 @@ fn written(project: &Project, translated: Vec<Translated>, config: &TranslatorCo
             }
             continue;
         };
+        replacements.push(block);
         ops.push(Op::SetText {
             layer: block.into(),
             text: each.text,
@@ -401,7 +417,7 @@ fn written(project: &Project, translated: Vec<Translated>, config: &TranslatorCo
             layer: block.into(),
             patch: json!({"translation": {"language": target}, "cleanup": {"visible": true}}),
         });
-        let parameters = json!({"sourceLanguage": each.source, "targetLanguage": target});
+        let parameters = json!({"sourceLanguage": found.source.language, "targetLanguage": target});
         ops.push(Op::SetAttribute {
             layer: block.into(),
             namespace: "c2pa".to_owned(),
@@ -409,7 +425,7 @@ fn written(project: &Project, translated: Vec<Translated>, config: &TranslatorCo
             value: Some(action("c2pa.translated", &config.model, Some(parameters))),
         });
     }
-    ops
+    (ops, replacements)
 }
 
 /// Re-runs placement on every writable, visible translated block of `page` (or
@@ -461,6 +477,7 @@ fn relayout_page_with_config(
         {
             if let Content::Block(block) = &layer.content
                 && selected.is_none_or(|ids| ids.contains(&layer.id))
+                && layer.disposition().is_none()
                 && project.locked_at(layer.id).is_none()
                 && let Some(translation) = &block.translation
             {
@@ -583,12 +600,19 @@ mod tests {
             .into_iter()
             .map(|(block, _)| Translated {
                 block,
-                source: langid!("ja"),
                 text: "Cat".to_owned(),
                 placed: Some(json!({})),
             })
             .collect();
-        let ops = written(&project, translated, &TranslatorConfig::default());
+        let (ops, replacements) = written(
+            &project,
+            &project,
+            translated,
+            &TranslatorConfig::default(),
+            SfxPolicy::Translate,
+            &mut Default::default(),
+        );
+        assert_eq!(replacements, [project.page(page)?.layers[1].id]);
         session.apply(Edit {
             label: "translate".to_owned(),
             ops,
@@ -600,6 +624,83 @@ mod tests {
             .map(|(_, block)| block.translation.as_ref().map(|text| text.content.text()))
             .collect();
         assert_eq!(translations, [None, Some("Cat".to_owned())]);
+        Ok(())
+    }
+
+    #[test]
+    fn only_committed_replacements_are_cleaned_after_manual_edits() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut session =
+            Session::create(dir.path().join("edits.khr"), koharu_scene::Meta::default())?;
+        let mut seed = vec![json!({
+            "op": "add_page", "id": "$p", "index": 0, "size": {"width": 800, "height": 400}
+        })];
+        for i in 0..8 {
+            let frame = json!({"box": {"bounds": {
+                "x": i * 90, "y": 20, "width": 60, "height": 80
+            }}});
+            seed.push(json!({
+                "op": "add_layer", "page": "$p", "index": i,
+                "layer": {
+                    "kind": "block", "role": if i == 5 { "sfx" } else { "text" },
+                    "source": {"content": "猫", "language": "ja", "frame": frame},
+                    "translation": {"content": "Old", "language": "en", "frame": frame}
+                }
+            }));
+        }
+        session.apply(Edit {
+            label: "seed".to_owned(),
+            ops: serde_json::from_value(Value::Array(seed))?,
+        })?;
+        let before = session.project();
+        let page = before.pages().next().context("page")?;
+        let ids: Vec<_> = page.layers.iter().map(|layer| layer.id).collect();
+        let translated = ids
+            .iter()
+            .enumerate()
+            .map(|(i, &block)| Translated {
+                block,
+                // Both a stale echo and a valid echo must stay out of cleanup.
+                text: if i == 1 || i == 6 { "猫" } else { "Cat" }.to_owned(),
+                placed: (i != 1 && i != 6).then(|| json!({})),
+            })
+            .collect();
+        session.apply(Edit {
+            label: "manual edits".to_owned(),
+            ops: serde_json::from_value(json!([
+                {"op": "update_layer", "layer": ids[0], "patch": {"source": {"content": "犬"}}},
+                {"op": "set_text", "layer": ids[1], "text": "Mine"},
+                {"op": "update_layer", "layer": ids[2], "patch": {
+                    "translation": {"frame": {"box": {"bounds": {"x": 210, "y": 30, "width": 45, "height": 90}}}}
+                }},
+                {"op": "update_layer", "layer": ids[3], "patch": {"cleanup": {"visible": false}}},
+                {"op": "set_attribute", "layer": ids[4], "namespace": "koharu", "key": "disposition", "value": "review"}
+            ]))?,
+        })?;
+        let edited = session.project();
+        let mut conflicts = Default::default();
+        let (ops, replacements) = written(
+            &before,
+            &edited,
+            translated,
+            &TranslatorConfig::default(),
+            SfxPolicy::Annotate,
+            &mut conflicts,
+        );
+        assert_eq!(conflicts, ids[..6].iter().copied().collect());
+        assert_eq!(replacements, [ids[7]]);
+        session.apply(Edit {
+            label: "translate".to_owned(),
+            ops,
+        })?;
+        let after = session.project();
+        for &id in &ids[..6] {
+            assert_eq!(after.layer(id)?, edited.layer(id)?);
+        }
+        let Content::Block(echo) = &after.layer(ids[6])?.content else {
+            bail!("missing echo");
+        };
+        assert!(echo.translation.is_none() && !echo.cleanup.visible);
         Ok(())
     }
 
@@ -669,7 +770,9 @@ mod tests {
                 {"op": "add_layer", "id": "$locked", "page": "$p", "index": 1, "layer": block("Dog", 100.0, true, true, true)},
                 {"op": "add_layer", "id": "$hidden", "page": "$p", "index": 2, "layer": block("Fox", 180.0, false, false, true)},
                 {"op": "add_layer", "id": "$empty", "page": "$p", "index": 3, "layer": block("   ", 260.0, true, false, true)},
+                {"op": "set_attribute", "layer": "$ok", "namespace": "koharu", "key": "disposition", "value": "preserve"},
                 {"op": "add_layer", "id": "$none", "page": "$p", "index": 4, "layer": block("", 320.0, true, false, false)},
+                {"op": "add_layer", "id": "$writable", "page": "$p", "index": 5, "layer": block("Bee", 320.0, true, false, true)},
             ]))?,
         })?;
         let project = session.project();
@@ -682,9 +785,10 @@ mod tests {
             &koharu_renderer::RendererConfig::default(),
         )?;
         assert_eq!(ops.len(), 1);
-        let Op::UpdateLayer { patch, .. } = &ops[0] else {
+        let Op::UpdateLayer { layer, patch } = &ops[0] else {
             anyhow::bail!("expected UpdateLayer");
         };
+        assert_eq!(*layer, project.page(page)?.layers[5].id.into());
         assert!(patch.pointer("/translation/content").is_none());
         Ok(())
     }
@@ -789,14 +893,13 @@ mod tests {
         assert!(prompt.contains("Global rule."));
         assert!(prompt.contains("Translation style: use expressive light-novel prose"));
         assert!(prompt.contains("Honorifics policy: keep Japanese honorifics"));
-        assert!(prompt.contains("SFX policy: translate dialogue normally and annotate"));
         assert!(prompt.contains("Project rule."));
         assert!(prompt.contains("シャーレ -> 夏莱 (organization)"));
         Ok(())
     }
 
     #[test]
-    fn keep_original_sfx_skips_sfx_blocks() -> Result<()> {
+    fn only_translate_policy_replaces_sfx() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut session =
             Session::create(dir.path().join("sfx.khr"), koharu_scene::Meta::default())?;
@@ -809,6 +912,10 @@ mod tests {
                     "source": {"content": "こんにちは", "language": "ja", "frame": {"box": {"bounds": {"x": 10.0, "y": 10.0, "width": 80.0, "height": 40.0}}}}
                 }},
                 {"op": "add_layer", "page": "$p", "index": 1, "layer": {
+                    "kind": "block", "attributes": {"koharu": {"disposition": "review"}},
+                    "source": {"content": "待", "language": "ja", "frame": {"box": {"bounds": {"x": 10.0, "y": 140.0, "width": 80.0, "height": 40.0}}}}
+                }},
+                {"op": "add_layer", "page": "$p", "index": 2, "layer": {
                     "kind": "block", "role": "sfx",
                     "source": {"content": "ドカーン", "language": "ja", "frame": {"box": {"bounds": {"x": 10.0, "y": 80.0, "width": 80.0, "height": 40.0}}}}
                 }}
@@ -821,16 +928,22 @@ mod tests {
             page: page_id,
             index: 0,
             blocks: None,
+            require_translation: false,
+            baseline: None,
+            writes: Default::default(),
             session: std::sync::Arc::new(parking_lot::Mutex::new(session)),
             cancel: tokio_util::sync::CancellationToken::new(),
             started: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
-        let keep = ProjectTranslationProfile {
-            sfx: SfxPolicy::KeepOriginal,
-            ..Default::default()
-        };
-        let filtered = page(&member, false, &langid!("zh-CN"), &keep)?.context("page texts")?;
-        assert_eq!(filtered.texts, vec!["こんにちは"]);
+        for sfx in [SfxPolicy::KeepOriginal, SfxPolicy::Annotate] {
+            let profile = ProjectTranslationProfile {
+                sfx,
+                ..Default::default()
+            };
+            let filtered =
+                page(&member, false, &langid!("zh-CN"), &profile)?.context("page texts")?;
+            assert_eq!(filtered.texts, vec!["こんにちは"]);
+        }
 
         let translate_all = ProjectTranslationProfile::default();
         let all = page(&member, false, &langid!("zh-CN"), &translate_all)?.context("page texts")?;

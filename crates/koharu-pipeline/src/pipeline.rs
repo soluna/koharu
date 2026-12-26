@@ -67,28 +67,64 @@ impl Pipeline {
 
     /// Queues `request` on the project `session` holds and returns its run.
     pub fn run(&self, session: Arc<Mutex<Session>>, request: Request) -> Result<RunId> {
+        let guard = session.lock();
+        guard.check_revision(request.expected_revision.as_ref())?;
+        self.queue(&session, &guard, request, false)
+    }
+
+    /// Check the approved targets against the live scene under the same lock
+    /// that admits the run. Another agent cannot queue the same work twice.
+    pub fn resume(
+        &self,
+        session: Arc<Mutex<Session>>,
+        request: Request,
+        validate: impl FnOnce(&Session, &Request) -> anyhow::Result<()>,
+    ) -> Result<RunId> {
+        let guard = session.lock();
+        let revision = request
+            .expected_revision
+            .as_ref()
+            .ok_or_else(|| Error::invalid("resume requires expected_revision"))?;
+        guard.check_revision(Some(revision))?;
+        if request.stages.len() != 1 {
+            return Err(Error::invalid("resume requires one stage per review"));
+        }
+        if self.0.events.active(guard.id()) {
+            return Err(Error::invalid(
+                "this project has active work; wait and review again",
+            ));
+        }
+        validate(&guard, &request).map_err(|e| Error::invalid(e.to_string()))?;
+        self.queue(&session, &guard, request, true)
+    }
+
+    fn queue(
+        &self,
+        session: &Arc<Mutex<Session>>,
+        guard: &Session,
+        request: Request,
+        resume: bool,
+    ) -> Result<RunId> {
         let config = request
             .config
             .unwrap_or_else(|| self.0.config.read().clone());
-        let session_guard = session.lock();
-        session_guard.check_revision(request.expected_revision.as_ref())?;
-        let project = session_guard.project();
+        let project = guard.project();
         let plan = Plan::new(&project, &request.target, &request.stages)?;
         let id = RunId(self.0.next.fetch_add(1, Ordering::Relaxed));
         // Told before the scheduler can tell anything of the run.
         self.0
             .events
             .queue(project.id(), id, plan.pages() * request.stages.len());
-        let run = Run::new(
+        let mut run = Run::new(
             id,
-            Arc::clone(&session),
+            Arc::clone(session),
             project.id(),
             config,
             plan,
             &request.stages,
         );
+        run.baseline = resume.then_some(project);
         self.send(Command::Run(run));
-        drop(session_guard);
         Ok(id)
     }
 

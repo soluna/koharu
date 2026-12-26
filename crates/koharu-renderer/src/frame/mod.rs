@@ -52,6 +52,13 @@ pub struct Drawn<'a> {
     shown: bool,
 }
 
+/// What the actual mask and repair pixels cover in a rendered block.
+pub struct CleanupCoverage {
+    pub bounds: koharu_scene::Rect,
+    pub on_source: bool,
+    pub repaired: bool,
+}
+
 impl<'a> Drawn<'a> {
     /// The layer it draws; `None` for the page's background and a block's
     /// translation.
@@ -90,7 +97,7 @@ impl<'a> Drawn<'a> {
     /// any copied tiles and offsets from a trial edit. Block parts translate
     /// by integer pixels, so their bounds give their respective origins.
     #[must_use]
-    pub fn cleanup_coverage(&self, source: Option<Rect>) -> Option<(koharu_scene::Rect, bool)> {
+    pub fn cleanup_coverage(&self, source: Option<Rect>) -> Option<CleanupCoverage> {
         let [mask] = self.node.masks.as_slice() else {
             return None;
         };
@@ -141,15 +148,16 @@ impl<'a> Drawn<'a> {
         if right == 0 {
             return None;
         }
-        Some((
-            koharu_scene::Rect {
+        Some(CleanupCoverage {
+            bounds: koharu_scene::Rect {
                 x: left,
                 y: top,
                 width: (right - left) as u32,
                 height: (bottom - top) as u32,
             },
-            covered && on_source,
-        ))
+            on_source,
+            repaired: covered && on_source,
+        })
     }
 
     /// For a text layer or a translation, the laid-out runs.

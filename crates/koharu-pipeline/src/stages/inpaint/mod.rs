@@ -21,7 +21,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use image::{GrayImage, RgbImage};
 use indoc::indoc;
-use koharu_scene::{LayerId, Rect, Tiles};
+use koharu_scene::{LayerId, Project, Rect, Tiles};
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Handle;
 use tokio_util::task::AbortOnDropHandle;
@@ -88,12 +88,13 @@ struct Work {
 }
 
 enum Target {
-    Blocks(Vec<Cleanup>),
-    /// The area's rectangle and its mask over it.
-    Area {
-        rect: Rect,
-        mask: GrayImage,
+    Blocks {
+        before: Project,
+        cleanups: Vec<Cleanup>,
+        require_translation: bool,
     },
+    /// The area's rectangle and its mask over it.
+    Area { rect: Rect, mask: GrayImage },
 }
 
 /// A block's clean-up: its grown mask over `rect`, the clean-up's tiles now,
@@ -101,7 +102,6 @@ enum Target {
 struct Cleanup {
     block: LayerId,
     cleanup: LayerId,
-    visible: bool,
     old: Tiles,
     rect: Rect,
     mask: GrayImage,
@@ -164,8 +164,8 @@ pub(crate) async fn inpaint(
     let parameters = (!prompt.trim().is_empty()).then(|| serde_json::json!({"prompt": prompt}));
     let made = action("c2pa.created", &model.to_string(), parameters);
     member
-        .apply(Stage::Inpaint, move |session| {
-            write::ops(session, page, work, onto, &made, &name)
+        .apply(Stage::Inpaint, move |session, conflicts| {
+            write::ops(session, page, work, onto, &made, &name, conflicts)
         })
         .await
 }

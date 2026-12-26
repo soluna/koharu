@@ -110,7 +110,7 @@ follow the Agent between projects. Manual and external switches reset it.
 | stopping | dropping a run stops it; an edit already applying finishes whole | |
 | after | the conversation keeps the run's messages, so the next request continues it | |
 
-`edit`, `import`, glossary mutations, punctuation normalization, relayout, `view`, and
+`edit`, `import`, `export`, glossary mutations, punctuation normalization, relayout, `view`, and
 `run` accept an optional `expected_revision`. Koharu checks it while holding the
 scene session lock and refuses a stale operation without writing. For a run,
 this applies to queueing. Profile saves can guard the scene revision while the
@@ -118,6 +118,22 @@ sidecar itself has no revision. `run` also
 accepts a strict typed `overrides` object for one run. It can set stage models,
 detector flags, an inpainter prompt, and translator options without changing
 saved defaults or exposing provider credentials.
+
+### Continuing an existing chapter
+
+Read `wait({})` and `review_project({"plan":true})` on the current project.
+The plan includes fresh and ready pages, so `only_flagged` cannot be true.
+Use `run` with `resume:true`, its `expected_revision` and exactly one stage.
+Only untouched scans accept a `pages` target for detection. Other stages
+require a subset of the matching `blocks` list. An ineligible target rejects
+the request as a whole. The check and queue operation hold the session lock.
+Conflicting block writes after queueing are skipped individually and reported
+in `wait` as `conflicts`. Read a fresh plan after each stage.
+
+For `annotate`, the agent places an independent text layer and binds it in
+the same edit. A missing or unreadable linked note goes to review. See the
+[recipes](../../.agents/skills/koharu-manga/references/tools.md) for examples.
+The project stores decisions. Run history lasts for the current process.
 
 ## 4. MCP
 

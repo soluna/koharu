@@ -952,6 +952,8 @@ export type Op =
    *  background shows, must be the page's size.
    */
   | { op: 'set_background'; page: Ref; background: Background | null }
+  /**  Record no_text after looking at the original, no_detections for an empty detector result, or null to clear. */
+  | { op: 'set_text_check'; page: Ref; result: TextCheck | null }
   /**  Move a page to `index`, counted after the page is taken out. */
   | { op: 'move_page'; page: Ref; index: number }
   /**  Remove a page with its layers. */
@@ -1072,6 +1074,7 @@ export type Page = {
   id: PageId
   size: Size
   background: Background | null
+  text_check?: TextCheck | null
   /**
    *  The name of the file the page was made from, without its extension,
    *  or for a PDF's page that name and the page's number, which a folder
@@ -1155,7 +1158,14 @@ export type PipelineEvent =
    */
   | { kind: 'queued'; run: RunId; steps: number }
   | { kind: 'started'; run: RunId; page: PageId; stage: Stage }
-  | { kind: 'finished'; run: RunId; page: PageId; stage: Stage }
+  | {
+      kind: 'finished'
+      run: RunId
+      page: PageId
+      stage: Stage
+      /**  Blocks left untouched because their inputs or policy changed. */
+      conflicts?: LayerId[]
+    }
   /**  A failure that is the page's alone: the run goes on. */
   | { kind: 'failed'; run: RunId; page: PageId; stage: Stage; reason: string }
   | { kind: 'ended'; run: RunId; outcome: Outcome }
@@ -1599,6 +1609,12 @@ export type Text = {
   transform?: Projection
 }
 
+/**
+ *  What is known about a scan with no lettering layers. A detector's
+ *  empty result still needs a look at the original.
+ */
+export type TextCheck = 'no_detections' | 'no_text'
+
 /**  A text's character and paragraph values. */
 export type TextStyle = {
   chars?: CharStyle
@@ -1807,7 +1823,7 @@ export const commands = {
     runner('stop_pipeline', (options) => invoke<null>('stop_pipeline', {}, options)),
   /** Unloads every model the pipeline loaded once the GPU's current call ends, freeing its memory as Photoshop's Edit → Purge frees memory; each loads again when a stage next needs it. */
   unload: () => runner('unload', (options) => invoke<null>('unload', {}, options)),
-  /** What every run told so far, for an interface that loaded late. */
+  /** The open project's history for an interface that loaded late. */
   getPipelineEvents: () =>
     runner('get_pipeline_events', (options) =>
       invoke<PipelineEvent[]>('get_pipeline_events', {}, options),

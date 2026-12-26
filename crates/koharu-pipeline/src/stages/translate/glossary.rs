@@ -266,8 +266,12 @@ fn collect_replacements(
     rules: &[(String, String)],
     out: &mut Vec<GlossaryReplacement>,
 ) {
-    for layer in layers.iter().filter(|layer| layer.visible) {
+    for layer in layers
+        .iter()
+        .filter(|layer| layer.visible && f32::from(layer.opacity) > 0.0)
+    {
         if let Content::Block(block) = &layer.content
+            && layer.disposition().is_none()
             && project.locked_at(layer.id).is_none()
             && let Some(translation) = &block.translation
         {

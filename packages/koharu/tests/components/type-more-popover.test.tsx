@@ -252,6 +252,52 @@ describe('TypeMorePopover', () => {
     expect(pyAfter).toBeCloseTo(pyBefore, 5)
   })
 
+  it.each([true, false])(
+    'round-trips explicit preservation in one edit when visible=%s',
+    async (visible) => {
+      const user = userEvent.setup()
+      setupPage(
+        [
+          {
+            ...base,
+            id: 'kept',
+            name: 'kept',
+            visible,
+            attributes: visible ? {} : { koharu: { disposition: 'preserve' } },
+            kind: 'block',
+            source: { content: [{ insert: '猫' }], frame: { box: { bounds } } },
+            translation: { content: [{ insert: 'Cat' }], frame: { box: { bounds } } },
+          },
+        ],
+        ['kept'],
+        visible ? bounds : null,
+      )
+      const edit = vi.spyOn(commands, 'edit').mockResolvedValue(change)
+      render(
+        <QueryClientProvider client={queryClient}>
+          <TypeBar />
+        </QueryClientProvider>,
+      )
+      await user.click(screen.getByTestId('type-more-trigger'))
+      await user.click(await screen.findByRole('switch', { name: 'Keep original' }))
+      await waitFor(() =>
+        expect(edit).toHaveBeenCalledWith({
+          label: 'keep_original',
+          ops: [
+            {
+              op: 'set_attribute',
+              layer: 'kept',
+              namespace: 'koharu',
+              key: 'disposition',
+              value: visible ? 'preserve' : null,
+            },
+            { op: 'update_layer', layer: 'kept', patch: { visible: !visible } },
+          ],
+        }),
+      )
+    },
+  )
+
   it('keeps TypeBar accessible when a hidden block is selected so Keep Original can be toggled off', async () => {
     const user = userEvent.setup()
     const layers: Layer[] = [
@@ -285,7 +331,7 @@ describe('TypeMorePopover', () => {
           {
             op: 'update_layer',
             layer: 'hidden-block',
-            patch: { visible: true, cleanup: { visible: true } },
+            patch: { visible: true },
           },
         ],
       }),

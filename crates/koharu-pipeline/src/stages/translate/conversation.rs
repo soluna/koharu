@@ -34,6 +34,7 @@ pub(super) fn history(
     project: &Project,
     page: PageId,
     target: &LanguageIdentifier,
+    sfx: super::SfxPolicy,
 ) -> Vec<Exchange> {
     project
         .pages()
@@ -44,7 +45,13 @@ pub(super) fn history(
                 .blocks(before)
                 .ok()?
                 .into_iter()
-                .filter_map(|(_, block)| {
+                .filter_map(|(id, block)| {
+                    if project.opacity_at(id) == 0.0
+                        || project.layer(id).ok()?.disposition().is_some()
+                        || !super::replaceable(block, sfx)
+                    {
+                        return None;
+                    }
                     let translation = block.translation.as_ref()?;
                     // One typed where the model gave none is undetermined, and
                     // the user's own.

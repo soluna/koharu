@@ -24,8 +24,8 @@ use koharu_pipeline::{
 };
 use koharu_renderer::Renderer;
 use koharu_scene::{
-    Answer, Bounds, Change, Content, Edit as SceneEdit, LayerId, Op, PageId, Project, Query,
-    Revision, Role, Session, Transform,
+    Answer, Bounds, Change, Content, Disposition, Edit as SceneEdit, LayerId, MaskMode, Op, PageId,
+    Project, Query, Revision, Role, Session, TextCheck, Transform,
 };
 use kurbo::{BezPath, Shape as _};
 use parking_lot::Mutex;
@@ -42,7 +42,7 @@ use schemars::{
     generate::SchemaSettings,
     transform::{RecursiveTransform, Transform as _},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// How long `wait` waits for a run to end, so an agent following a run
@@ -163,6 +163,8 @@ struct ReviewProjectArgs {
     pages: Option<Vec<PageId>>,
     /// When true, omit clean pages from the returned page list. Totals still cover all scoped pages.
     only_flagged: Option<bool>,
+    /// Include per-page targets for guarded run calls, skip reasons and manual review.
+    plan: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -200,6 +202,8 @@ struct RunArgs {
     /// With translate, inpaint cleans only blocks replaced in this run.
     /// Inpaint alone cleans all selected masks.
     stages: BTreeSet<Stage>,
+    /// Continue one planned stage on explicit IDs with expected_revision.
+    resume: Option<bool>,
     /// This run only. Omitted fields inherit current settings.
     overrides: Option<RunOverrides>,
     /// Require this project revision.
@@ -530,8 +534,8 @@ impl Tool for Run {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        "Run selected stages in the background, replacing their prior results. \
-         Returns an ID for wait."
+        "Run stages in the background. Defaults to replacing results. For continuation use \
+         resume=true with one stage and IDs from review_project(plan=true). Returns an ID for wait."
             .to_owned()
     }
 
@@ -551,10 +555,21 @@ impl Tool for Run {
             config,
             expected_revision: args.expected_revision,
         };
-        let run = tools
-            .pipeline
-            .run(Arc::clone(&tools.session), request)
-            .map_err(failed)?;
+        let run = if args.resume == Some(true) {
+            tokio::task::spawn_blocking(move || {
+                let renderer = tools.renderer.passing();
+                tools
+                    .pipeline
+                    .resume(tools.session, request, |session, request| {
+                        validate_resume(session, &renderer, request)
+                    })
+            })
+            .await
+            .map_err(failed)?
+            .map_err(failed)?
+        } else {
+            tools.pipeline.run(tools.session, request).map_err(failed)?
+        };
         Ok(run.0.to_string())
     }
 }
@@ -613,7 +628,7 @@ impl Tool for Wait {
 
     fn description(&self) -> String {
         "Wait up to 30s for ordered history. Omit run to summarize this project's runs for recovery. \
-         Check every failed event, including page failures in runs ending with done."
+         Check failed events and block conflicts even on done runs."
             .to_owned()
     }
 
@@ -819,7 +834,7 @@ impl Tool for ReviewProject {
 
     fn description(&self) -> String {
         "Summarize per-page readiness, recognition, translation, cleanup, flags and overlaps \
-         across the project or selected pages. Set only_flagged to list pages needing attention."
+         across the project or selected pages. Use plan=true for continuation targets and skips."
             .into()
     }
 
@@ -853,6 +868,11 @@ impl Tool for ReviewProject {
             let renderer = tools.renderer.passing();
             let sfx_policy = load_project_profile(session.path())?.sfx;
             let only_flagged = args.only_flagged == Some(true);
+            let plan = args.plan == Some(true);
+            anyhow::ensure!(
+                !(plan && only_flagged),
+                "a continuation plan must include fresh and ready pages"
+            );
             let mut totals = ProjectTotals::default();
             let mut pages = Vec::new();
             for page in project.pages() {
@@ -880,10 +900,15 @@ impl Tool for ReviewProject {
                 totals.flagged_blocks += counts.flagged_blocks;
                 totals.overlaps += counts.overlaps;
                 if !only_flagged || !matches!(counts.state, "ready" | "fresh") {
-                    pages.push(review.summary);
+                    let mut summary = review.summary;
+                    if plan {
+                        summary["plan"] = json!(review.plan);
+                    }
+                    pages.push(summary);
                 }
             }
             Ok(json!({
+                "project_id": session.id(),
                 "revision": session.revision(),
                 "totals": {
                     "pages": totals.pages,
@@ -1052,16 +1077,70 @@ struct PageReview {
     value: Value,
     summary: Value,
     counts: PageCounts,
+    plan: PagePlan,
 }
 
-/// Only editorial decisions need storing. Completion is computed from the
-/// actual lettering and repair every time the project is read.
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Disposition {
-    Preserve,
-    Annotate(LayerId),
-    Review,
+#[derive(Default, Serialize)]
+struct PagePlan {
+    detect: bool,
+    recognize: Vec<LayerId>,
+    translate: Vec<LayerId>,
+    inpaint: Vec<LayerId>,
+    annotate: Vec<LayerId>,
+    review: Vec<LayerId>,
+    skip: BTreeMap<&'static str, Vec<LayerId>>,
+}
+
+/// A model can narrow its approved list but cannot turn a resume into an
+/// implicit rebuild. Resolve IDs again inside the pipeline's admission lock.
+fn validate_resume(
+    session: &Session,
+    renderer: &Renderer,
+    request: &Request,
+) -> anyhow::Result<()> {
+    let project = session.project();
+    let sfx = load_project_profile(session.path())?.sfx;
+    let stage = *request
+        .stages
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("missing stage"))?;
+    let mut targets = BTreeMap::<PageId, BTreeSet<LayerId>>::new();
+    match (&request.target, stage) {
+        (Target::Pages(pages), Stage::Detect) => {
+            for &page in pages {
+                targets.entry(page).or_default();
+            }
+        }
+        (Target::Blocks(blocks), Stage::Recognize | Stage::Translate | Stage::Inpaint) => {
+            for &id in blocks {
+                let page = project.parent(id)?.0.id;
+                targets.entry(page).or_default().insert(id);
+            }
+        }
+        _ => anyhow::bail!(
+            "resume needs explicit fresh pages for detection or block IDs for other stages"
+        ),
+    }
+    anyhow::ensure!(!targets.is_empty(), "no resume targets");
+    for (page, ids) in targets {
+        let plan = review_page_in(session, &project, renderer, page, sfx)?.plan;
+        let allowed = match stage {
+            Stage::Detect => {
+                anyhow::ensure!(plan.detect, "page {page} is not an untouched scan");
+                continue;
+            }
+            Stage::Recognize => plan.recognize,
+            Stage::Translate => plan.translate,
+            Stage::Inpaint => plan.inpaint,
+        };
+        for id in ids {
+            anyhow::ensure!(
+                allowed.contains(&id),
+                "block {id} on page {page} is not eligible for {stage}; review again"
+            );
+        }
+    }
+    Ok(())
 }
 
 fn review_page_in(
@@ -1073,6 +1152,9 @@ fn review_page_in(
 ) -> anyhow::Result<PageReview> {
     let frame = renderer.render_project(session, project, page)?;
     let mut blocks = Vec::new();
+    let mut plan = PagePlan::default();
+    let sheet = project.page(page)?;
+    let scan = sheet.background.is_some_and(|bg| bg.visible);
     let mut lines = Vec::new();
     let mut visible_blocks = 0usize;
     let mut sfx = 0usize;
@@ -1088,18 +1170,29 @@ fn review_page_in(
 
     let page_blocks = project.blocks(page)?;
     let block_count = page_blocks.len();
-    for (id, block) in page_blocks {
+    let mut protected = Vec::new();
+    for &(id, block) in &page_blocks {
+        if let Some(bounds) = block.source.bounds()
+            && (project.opacity_at(id) == 0.0
+                || project.locked_at(id).is_some()
+                || block.cleanup.locked
+                || block.mask.locked
+                || project.layer(id)?.disposition().is_some()
+                || (block.role == Role::Sfx && sfx_policy != SfxPolicy::Translate))
+        {
+            protected.push((id, bounds));
+        }
+    }
+    for &(id, block) in &page_blocks {
         let opacity = project.opacity_at(id);
         let visible = opacity > 0.0;
         let is_locked = project.locked_at(id).is_some();
         let repair = frame.layer(block.cleanup.id);
         let has_repair = repair.is_some_and(|drawn| drawn.visible() && drawn.bounds().is_some())
             && f32::from(block.cleanup.opacity) > 0.0;
-        let (mask, cleanup) = repair
-            .and_then(|drawn| drawn.cleanup_coverage(block.source.bounds()))
-            .map_or((None, false), |(rect, covered)| {
-                (Some(rect), covered && opacity == 1.0)
-            });
+        let coverage = repair.and_then(|drawn| drawn.cleanup_coverage(block.source.bounds()));
+        let mask = coverage.as_ref().map(|c| c.bounds);
+        let cleanup = coverage.as_ref().is_some_and(|c| c.repaired) && opacity == 1.0;
         let recognized = !block.source.content.text().trim().is_empty();
         let translation = frame.translation(id);
         let layout = translation.and_then(|drawn| drawn.text());
@@ -1112,29 +1205,31 @@ fn review_page_in(
             && layout.is_some()
             && translation.and_then(|drawn| drawn.bounds()).is_some();
         let mut flags = Vec::new();
-        let decision = project
-            .layer(id)?
-            .attributes
-            .get("koharu")
-            .and_then(|attrs| attrs.get("disposition"));
-        let disposition = if !visible {
+        let layer = project.layer(id)?;
+        let decision = layer.disposition();
+        let disposition = if !visible && decision == Some(Disposition::Preserve) {
+            preserved += 1;
+            "preserved"
+        } else if !visible {
             "hidden"
         } else {
             visible_blocks += 1;
-            let decision = match decision {
-                Some(value) => match serde_json::from_value::<Disposition>(value.clone()) {
-                    Ok(decision) => Some(decision),
-                    Err(_) => {
-                        flags.push("invalid_disposition");
-                        Some(Disposition::Review)
-                    }
-                },
-                None if block.role == Role::Sfx && sfx_policy == SfxPolicy::KeepOriginal => {
-                    Some(Disposition::Preserve)
-                }
-                None => None,
-            };
+            let decision = decision.or_else(|| {
+                (block.role == Role::Sfx && sfx_policy == SfxPolicy::KeepOriginal)
+                    .then_some(Disposition::Preserve)
+            });
             match decision {
+                Some(Disposition::Invalid) => {
+                    flags.push("invalid_disposition");
+                    "review"
+                }
+                None if block.role == Role::Sfx && sfx_policy == SfxPolicy::Annotate => {
+                    flags.push("missing_annotation");
+                    if has_words || has_repair {
+                        flags.push("original_modified");
+                    }
+                    "review"
+                }
                 Some(Disposition::Preserve | Disposition::Annotate(_))
                     if has_words || has_repair =>
                 {
@@ -1147,15 +1242,40 @@ fn review_page_in(
                 }
                 Some(Disposition::Annotate(note)) => {
                     // An annotation is a separate, visible text layer on this page.
-                    if frame.layer(note).is_some_and(|drawn| {
-                        drawn.text().is_some()
-                            && drawn.layer().is_some()
-                            && drawn
-                                .bounds()
-                                .is_some_and(|rect| rect.overlaps(frame.area()))
-                    }) && project.opacity_at(note) > 0.0
+                    if let Some(drawn) = frame.layer(note)
+                        && drawn.visible()
+                        && project.opacity_at(note) > 0.0
+                        && let Content::Text(text) = &project.layer(note)?.content
+                        && !text.content.text().trim().is_empty()
+                        && let Some(note_layout) = drawn.text()
+                        && let Some(bounds) = drawn.bounds()
+                        && bounds.overlaps(frame.area())
                     {
-                        annotated += 1;
+                        if note_layout.overflowed {
+                            flags.push("annotation_overflow");
+                        }
+                        if !note_layout.uncovered.is_empty() {
+                            flags.push("annotation_missing_glyphs");
+                        }
+                        if !frame.area().contains_rect(bounds) {
+                            flags.push("annotation_outside_page");
+                        }
+                        let boxes: Vec<_> = note_layout
+                            .lines
+                            .iter()
+                            .filter_map(|line| text.transform.map_rect(*line))
+                            .collect();
+                        if page_blocks
+                            .iter()
+                            .filter_map(|(_, other)| other.source.bounds())
+                            .any(|source| boxes.iter().any(|line| line.overlaps(source)))
+                        {
+                            flags.push("annotation_over_original");
+                        }
+                        lines.push((id, boxes));
+                        if flags.is_empty() {
+                            annotated += 1;
+                        }
                         "annotated"
                     } else {
                         flags.push("missing_annotation");
@@ -1211,6 +1331,13 @@ fn review_page_in(
             }
             if is_translated && !cleanup {
                 flags.push("translation_without_cleanup");
+                if let Some(mask) = mask
+                    && protected
+                        .iter()
+                        .any(|&(other, bounds)| other != id && bounds.overlaps(mask.into()))
+                {
+                    flags.push("mask_over_protected_text");
+                }
             }
             if has_repair && !block.mask.visible {
                 flags.push("disabled_mask");
@@ -1243,6 +1370,57 @@ fn review_page_in(
                 *flag_counts.entry(flag.to_owned()).or_default() += 1;
             }
         }
+        // An absent repair can be filled. An existing repair with bad
+        // coverage, transparency or offsets belongs to the reviewer.
+        let has_pixels = project.has_pixels(block.cleanup.id);
+        if !visible {
+            plan.skip.entry(disposition).or_default().push(id);
+        } else if is_locked || block.cleanup.locked || block.mask.locked {
+            plan.skip.entry("locked").or_default().push(id);
+        } else if flags == ["missing_annotation"] && decision.is_none() && !has_pixels {
+            plan.annotate.push(id);
+        } else if flags == ["translation_without_cleanup"]
+            && decision.is_none()
+            && !has_pixels
+            && scan
+            && recognized
+            && block.source.bounds().is_some()
+            && coverage.is_some_and(|c| c.on_source)
+            && block.mask.visible
+            && block.mask.content.mode != MaskMode::Subtract
+            && block.cleanup.visible
+            && f32::from(block.cleanup.opacity) == 1.0
+            && opacity == 1.0
+        {
+            plan.inpaint.push(id);
+        } else if !flags.is_empty() {
+            plan.review.push(id);
+        } else {
+            match disposition {
+                "needs_recognition"
+                    if scan
+                        && block.translation.is_none()
+                        && !has_pixels
+                        && block
+                            .source
+                            .bounds()
+                            .is_some_and(|bounds| bounds.overlaps(frame.area()))
+                        && !layer
+                            .attributes
+                            .get("c2pa")
+                            .is_some_and(|a| a.contains_key("ocr")) =>
+                {
+                    plan.recognize.push(id)
+                }
+                "pending"
+                    if !has_pixels && block.cleanup.visible && block.translation.is_none() =>
+                {
+                    plan.translate.push(id)
+                }
+                "needs_recognition" | "pending" => plan.review.push(id),
+                _ => plan.skip.entry(disposition).or_default().push(id),
+            }
+        }
         entry["flags"] = json!(flags);
         blocks.push(entry);
     }
@@ -1255,20 +1433,30 @@ fn review_page_in(
             }
         }
     }
-    let overlap_count = overlaps.len();
-    let state = if visible_blocks == 0 {
-        // Detection replaces panels and balloons too, including their children.
-        if project.layers_of(page)?.iter().any(|layer| {
-            matches!(
-                layer.content,
-                Content::Panel(_) | Content::Balloon(_) | Content::Block(_) | Content::Text(_)
-            )
-        }) {
-            "needs_review"
-        } else {
-            "fresh"
+    for id in overlaps.iter().flatten() {
+        plan.inpaint.retain(|block| block != id);
+        if !plan.review.contains(id) {
+            plan.review.push(*id);
         }
-    } else if flagged_blocks > 0 || overlap_count > 0 {
+        for ids in plan.skip.values_mut() {
+            ids.retain(|block| block != id);
+        }
+    }
+    plan.skip.retain(|_, ids| !ids.is_empty());
+    let overlap_count = overlaps.len();
+    let state = if scan && block_count == 0 && sheet.text_check == Some(TextCheck::NoText) {
+        "ready"
+    } else if sheet.text_check == Some(TextCheck::NoDetections) {
+        "needs_review"
+    } else if block_count > 0 && preserved == block_count {
+        "ready"
+    } else if visible_blocks == 0 {
+        if sheet.layers.is_empty() {
+            "fresh"
+        } else {
+            "needs_review"
+        }
+    } else if flagged_blocks > 0 || overlap_count > 0 || plan.skip.contains_key("hidden") {
         "needs_review"
     } else if unrecognized > 0 {
         "needs_recognition"
@@ -1277,9 +1465,11 @@ fn review_page_in(
     } else {
         "ready"
     };
+    plan.detect = scan && state == "fresh";
     let value = json!({
         "page": page,
         "revision": frame.revision(),
+        "text_check": sheet.text_check,
         "state": state,
         "pending": pending,
         "blocks": blocks,
@@ -1288,6 +1478,7 @@ fn review_page_in(
     let summary = json!({
         "page": page,
         "state": state,
+        "text_check": sheet.text_check,
         "blocks": block_count,
         "visible_blocks": visible_blocks,
         "sfx": sfx,
@@ -1318,6 +1509,7 @@ fn review_page_in(
         value,
         summary,
         counts,
+        plan,
     })
 }
 
@@ -1329,6 +1521,7 @@ fn summarize_runs(events: Vec<Event>) -> Vec<Value> {
         started: usize,
         finished: usize,
         failed: Vec<Value>,
+        conflicts: Vec<Value>,
         outcome: Option<Value>,
     }
 
@@ -1344,9 +1537,19 @@ fn summarize_runs(events: Vec<Event>) -> Vec<Value> {
                 let entry = runs.entry(run).or_default();
                 entry.started += 1;
             }
-            Event::Finished { run, .. } => {
+            Event::Finished {
+                run,
+                page,
+                stage,
+                conflicts,
+            } => {
                 let entry = runs.entry(run).or_default();
                 entry.finished += 1;
+                if !conflicts.is_empty() {
+                    entry
+                        .conflicts
+                        .push(json!({"page":page,"stage":stage,"blocks":conflicts}));
+                }
             }
             Event::Failed {
                 run,
@@ -1377,6 +1580,7 @@ fn summarize_runs(events: Vec<Event>) -> Vec<Value> {
                 "started": summary.started,
                 "finished": summary.finished,
                 "failed": summary.failed,
+                "conflicts": summary.conflicts,
                 "outcome": summary.outcome,
             })
         })
@@ -2315,6 +2519,7 @@ mod tests {
             .call(
                 &mut context,
                 ReviewProjectArgs {
+                    plan: None,
                     pages: None,
                     only_flagged: None,
                 },
@@ -2344,6 +2549,7 @@ mod tests {
             .call(
                 &mut context,
                 ReviewProjectArgs {
+                    plan: None,
                     pages: None,
                     only_flagged: Some(true),
                 },
@@ -2356,6 +2562,7 @@ mod tests {
             .call(
                 &mut context,
                 ReviewProjectArgs {
+                    plan: None,
                     pages: Some(vec![ready, ready]),
                     only_flagged: None,
                 },
@@ -2370,6 +2577,7 @@ mod tests {
                 .call(
                     &mut context,
                     ReviewProjectArgs {
+                        plan: None,
                         pages: Some(vec![missing]),
                         only_flagged: None,
                     },
@@ -2377,6 +2585,278 @@ mod tests {
                 .await
                 .is_err()
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn chapter_resume_reopens_and_only_repairs_approved_translations() -> anyhow::Result<()> {
+        let (dir, tools) = open();
+        let mut bytes = Vec::new();
+        image::RgbImage::from_fn(320, 200, |x, y| {
+            if (45..55).contains(&y) && (45..55).contains(&x) {
+                Rgb([0u8; 3])
+            } else {
+                Rgb([255; 3])
+            }
+        })
+        .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)?;
+        let scan = Hash::of(&bytes);
+        let mut ops = vec![Op::AddFile { bytes }];
+        let frame = json!({"box":{"bounds":{"x":20,"y":20,"width":100,"height":70}}});
+        let seed: Vec<Op> = serde_json::from_value(json!([
+            {"op":"add_page","id":"$p","index":0,"background":scan},
+            {"op":"add_layer","id":"$done","page":"$p","index":0,"layer":{"kind":"block",
+                "source":{"content":"猫","frame":frame},"translation":{"content":"Cat","frame":frame}}},
+            {"op":"write_pixels","layer":"$done.mask","rect":{"x":45,"y":45,"width":10,"height":10},"pixels":vec![255;100]},
+            {"op":"add_layer","page":"$p","index":1,"layer":{"kind":"block","source":{"content":"犬"}}},
+            {"op":"add_layer","page":"$p","index":2,"layer":{"kind":"block","source":{"frame":frame}}},
+            {"op":"add_layer","page":"$p","index":3,"layer":{"kind":"block","source":{"content":"Title"},"visible":false,
+                "attributes":{"koharu":{"disposition":"preserve"}}}},
+            {"op":"add_layer","page":"$p","index":4,"layer":{"kind":"block","source":{"content":"Hidden"},"visible":false}},
+            {"op":"add_layer","page":"$p","index":5,"layer":{"kind":"block","source":{"content":"Locked"},"locked":true}},
+            {"op":"add_layer","page":"$p","index":6,"layer":{"kind":"block","source":{"content":"Review"},
+                "attributes":{"koharu":{"disposition":"review"}}}},
+            {"op":"add_page","id":"$empty","index":1,"background":scan},
+            {"op":"set_text_check","page":"$empty","result":"no_detections"},
+            {"op":"add_page","index":2,"background":scan}
+        ]))?;
+        ops.extend(seed);
+        let change = tools.session.lock().apply(SceneEdit {
+            label: "partial chapter".into(),
+            ops,
+        })?;
+        let page = change.pages.added[0];
+        let before = tools.session.lock().project();
+        let ids: Vec<_> = before.blocks(page)?.iter().map(|(id, _)| *id).collect();
+        let plan = || serde_json::from_value::<ReviewProjectArgs>(json!({"plan":true}));
+        let mut context = tools.tool_context();
+        let start = ReviewProject.call(&mut context, plan()?).await?;
+        assert_eq!(start["revision"], json!(change.revision));
+        assert_eq!(
+            start["pages"][0]["plan"],
+            json!({
+                "detect":false,"inpaint":[ids[0]],"translate":[ids[1]],"recognize":[ids[2]],"annotate":[],
+                "skip":{"preserved":[ids[3]],"hidden":[ids[4]],"locked":[ids[5]]},"review":[ids[6]]
+            }),
+            "{start}"
+        );
+        assert_eq!(start["pages"][1]["state"], "needs_review");
+        assert_eq!(start["pages"][1]["plan"]["detect"], false);
+        assert_eq!(start["pages"][2]["plan"]["detect"], true);
+        let run = |target: Value, stages: Value, revision: &Value| {
+            serde_json::from_value::<RunArgs>(
+                json!({"resume":true,"target":target,"stages":stages,"expected_revision":revision}),
+            )
+        };
+        let approved = json!({"blocks":[ids[0]]});
+        for (target, stages) in [
+            (json!("project"), json!(["inpaint"])),
+            (json!({"pages":[page]}), json!(["detect"])),
+            (json!({"blocks":[ids[0],ids[1]]}), json!(["inpaint"])),
+            (json!({"blocks":[ids[1],ids[5]]}), json!(["translate"])),
+            (approved.clone(), json!(["translate", "inpaint"])),
+        ] {
+            assert!(
+                Run.call(&mut context, run(target, stages, &start["revision"])?)
+                    .await
+                    .is_err()
+            );
+        }
+        let repair = |revision: &Value| run(approved.clone(), json!(["inpaint"]), revision);
+        assert!(Run.call(&mut context, repair(&Value::Null)?).await.is_err());
+        // No await between queueing and the correction on this single-thread
+        // runtime. The first read must still honor the approved snapshot.
+        let queue = || {
+            tools.pipeline.resume(
+                Arc::clone(&tools.session),
+                Request {
+                    target: Target::Blocks(vec![ids[0]]),
+                    stages: BTreeSet::from([Stage::Inpaint]),
+                    config: None,
+                    expected_revision: Some(change.revision.clone()),
+                },
+                |session, request| validate_resume(session, &tools.renderer, request),
+            )
+        };
+        let queued = queue()?;
+        assert!(queue().is_err());
+        let empty = change.pages.added[1];
+        let check = tools.session.lock().apply(SceneEdit {
+            label: "check".into(),
+            ops: serde_json::from_value(
+                json!([{"op":"set_text_check","page":empty,"result":"no_text"},
+                    {"op":"set_text","layer":ids[0],"text":"Kitty"}]),
+            )?,
+        })?;
+        let history = Wait
+            .call(&mut context, WaitArgs { run: Some(queued) })
+            .await?;
+        assert!(
+            history
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|event| event["conflicts"] == json!([ids[0]])),
+            "{history}"
+        );
+        let status = Wait.call(&mut context, WaitArgs { run: None }).await?;
+        assert_eq!(status["runs"][0]["conflicts"][0]["blocks"], json!([ids[0]]));
+        let before = tools.session.lock().project();
+        assert_eq!(
+            before.blocks(page)?[0]
+                .1
+                .translation
+                .as_ref()
+                .unwrap()
+                .content
+                .text(),
+            "Kitty"
+        );
+        assert!(!before.has_pixels(before.blocks(page)?[0].1.cleanup.id));
+        assert!(
+            Run.call(&mut context, repair(&start["revision"])?)
+                .await
+                .is_err()
+        );
+        tools.session.lock().close();
+        drop(context);
+        drop(tools);
+
+        let session = Session::open(dir.path().join("test.khr"), Default::default())?;
+        let tools = Tools::new(
+            Arc::new(Mutex::new(session)),
+            Pipeline::new(PipelineConfig::default()),
+            Renderer::new(),
+        );
+        let mut context = tools.tool_context();
+        let resumed = ReviewProject.call(&mut context, plan()?).await?;
+        assert_eq!(resumed["project_id"], start["project_id"]);
+        assert_ne!(resumed["revision"], json!(check.revision));
+        assert_eq!(resumed["pages"][1]["state"], "ready");
+        assert_eq!(resumed["pages"][1]["plan"]["detect"], false);
+        assert!(
+            Run.call(&mut context, repair(&json!(check.revision))?)
+                .await
+                .is_err()
+        );
+        let trial = Edit.call(&mut context, serde_json::from_value(json!({
+            "preview_page":page,"label":"overlap","ops":[{"op":"update_layer","layer":ids[3],
+                "patch":{"source":{"frame":frame}}}]
+        }))?).await?;
+        assert!(
+            trial["blocks"][0]["flags"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("mask_over_protected_text"))
+        );
+        let run = Run
+            .call(&mut context, repair(&resumed["revision"])?)
+            .await?;
+        let events = Wait
+            .call(
+                &mut context,
+                WaitArgs {
+                    run: Some(RunId(run.parse()?)),
+                },
+            )
+            .await?;
+        assert_eq!(
+            events.as_array().unwrap().last().unwrap()["outcome"]["kind"],
+            "done",
+            "{events}"
+        );
+        let after = ReviewProject.call(&mut context, plan()?).await?;
+        assert_eq!(after["pages"][0]["plan"]["inpaint"], json!([]), "{after}");
+        assert_eq!(
+            after["pages"][0]["plan"]["skip"]["replaced"],
+            json!([ids[0]])
+        );
+        assert_eq!(after["totals"]["cleaned"], 1);
+        assert!(
+            Run.call(&mut context, repair(&after["revision"])?)
+                .await
+                .is_err()
+        );
+        let project = tools.session.lock().project();
+        assert_eq!(
+            before.blocks(page)?[0].1.translation,
+            project.blocks(page)?[0].1.translation
+        );
+        for &id in &ids[1..] {
+            assert_eq!(before.layer(id)?, project.layer(id)?);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_annotation_is_one_edit_and_a_missing_note_goes_to_review() -> anyhow::Result<()> {
+        let (_dir, tools) = open();
+        let page = add_page(&tools, 320, 200);
+        koharu_pipeline::save_project_profile(
+            tools.session.lock().path(),
+            &koharu_pipeline::ProjectTranslationProfile {
+                sfx: SfxPolicy::Annotate,
+                ..Default::default()
+            },
+        )?;
+        let mut context = tools.tool_context();
+        tools.session.lock().apply(SceneEdit {
+            label: "sound".into(),
+            ops: serde_json::from_value(json!([
+                {"op":"add_layer","page":page,"index":0,"layer":{"kind":"block","role":"sfx","source":{"content":"ドン"}}}
+            ]))?,
+        })?;
+        let block = tools.session.lock().project().blocks(page)?[0].0;
+        let plan = || serde_json::from_value::<ReviewProjectArgs>(json!({"plan":true}));
+        let start = ReviewProject.call(&mut context, plan()?).await?;
+        assert_eq!(start["pages"][0]["plan"]["annotate"], json!([block]));
+        let note = |link: &str, preview: bool| {
+            serde_json::from_value::<EditArgs>(json!({
+            "label":"add note","expected_revision":start["revision"],"preview_page":preview.then_some(page),"ops":[
+                {"op":"add_layer","id":"$note","page":page,"index":1,"layer":{"kind":"text","content":"Boom",
+                    "frame":{"box":{"bounds":{"x":40,"y":20,"width":140,"height":80}}}}},
+                {"op":"set_attribute","layer":block,"namespace":"koharu","key":"disposition","value":{"annotate":link}}
+            ]}))
+        };
+        assert!(
+            Edit.call(&mut context, note("$missing", false)?)
+                .await
+                .is_err()
+        );
+        let mut overlapping = note("$note", true)?;
+        overlapping.ops.push(Op::UpdateLayer{
+            layer:block.into(),patch:json!({"source":{"frame":{"box":{"bounds":{"x":40,"y":20,"width":140,"height":80}}}}})
+        });
+        let preview = Edit.call(&mut context, overlapping).await?;
+        assert_eq!(
+            preview["blocks"][0]["flags"],
+            json!(["annotation_over_original"])
+        );
+        let preview = Edit.call(&mut context, note("$note", true)?).await?;
+        assert_eq!(preview["state"], "ready", "{preview}");
+        assert_eq!(tools.session.lock().project().layers_of(page)?.len(), 1);
+        Edit.call(&mut context, note("$note", false)?).await?;
+        assert!(
+            Edit.call(&mut context, note("$note", false)?)
+                .await
+                .is_err()
+        );
+        let done = ReviewProject.call(&mut context, plan()?).await?;
+        assert_eq!(done["pages"][0]["plan"]["annotate"], json!([]));
+        assert_eq!(done["totals"]["annotated"], 1);
+        let project = tools.session.lock().project();
+        assert_eq!(project.layers_of(page)?.len(), 2);
+        let Some(Disposition::Annotate(id)) = project.layer(block)?.disposition() else {
+            panic!("missing binding")
+        };
+        tools.session.lock().apply(SceneEdit {
+            label: "remove note".into(),
+            ops: vec![Op::RemoveLayer { layer: id.into() }],
+        })?;
+        let broken = ReviewProject.call(&mut context, plan()?).await?;
+        assert_eq!(broken["pages"][0]["plan"]["review"], json!([block]));
+        assert_eq!(broken["pages"][0]["flags"]["missing_annotation"], 1);
+        assert_eq!(broken["pages"][0]["plan"]["annotate"], json!([]));
         Ok(())
     }
 
@@ -2421,6 +2901,7 @@ mod tests {
             .call(
                 &mut context,
                 ReviewProjectArgs {
+                    plan: None,
                     pages: None,
                     only_flagged: Some(true),
                 },

@@ -67,8 +67,11 @@ fn collect_normalize_ops(
     cfg: &ChinesePunctuationConfig,
     ops: &mut Vec<Op>,
 ) {
-    for layer in layers.iter().filter(|layer| layer.visible) {
-        if project.locked_at(layer.id).is_none() {
+    for layer in layers
+        .iter()
+        .filter(|layer| layer.visible && f32::from(layer.opacity) > 0.0)
+    {
+        if layer.disposition().is_none() && project.locked_at(layer.id).is_none() {
             let current = match &layer.content {
                 Content::Block(block) => block
                     .translation

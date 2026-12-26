@@ -10,6 +10,7 @@ pub(crate) mod recognize;
 pub(crate) mod translate;
 
 use std::{
+    collections::BTreeSet,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -37,6 +38,14 @@ use crate::{
     scheduler::Priority,
 };
 
+/// Jobs for one page of one run execute in order. Pass the committed
+/// translation to its cleanup even if another edit lands between jobs.
+#[derive(Default)]
+pub(crate) struct PageWrites {
+    pub(crate) translation: Option<Project>,
+    pub(crate) conflicts: BTreeSet<LayerId>,
+}
+
 /// A page of a run that a task works on.
 #[derive(Clone)]
 pub(crate) struct Member {
@@ -48,6 +57,11 @@ pub(crate) struct Member {
     /// The blocks a run on blocks works on; every block of the page when
     /// `None`.
     pub(crate) blocks: Option<Arc<[LayerId]>>,
+    /// A combined or resumed cleanup must never erase an untranslated block.
+    pub(crate) require_translation: bool,
+    /// Single-stage continuation also protects edits made while it was queued.
+    pub(crate) baseline: Option<Project>,
+    pub(crate) writes: Arc<Mutex<PageWrites>>,
     pub(crate) session: Arc<Mutex<Session>>,
     pub(crate) cancel: CancellationToken,
     /// Whether the app was told the stage started on the page, which it's
@@ -87,10 +101,40 @@ impl Member {
     /// excluding hidden or locked subtrees.
     pub(crate) fn blocks<'p>(&self, project: &'p Project) -> Vec<(LayerId, &'p Block)> {
         let mut blocks = project.blocks(self.page).unwrap_or_default();
-        blocks.retain(|(id, _)| project.locked_at(*id).is_none() && project.opacity_at(*id) > 0.0);
         if let Some(only) = &self.blocks {
             blocks.retain(|(id, _)| only.contains(id));
         }
+        let mut writes = self.writes.lock();
+        if let Some(only) = &self.blocks
+            && (self.baseline.is_some() || self.require_translation)
+        {
+            writes.conflicts.extend(
+                only.iter()
+                    .copied()
+                    .filter(|id| !blocks.iter().any(|(found, _)| found == id)),
+            );
+        }
+        blocks.retain(|(id, block)| {
+            let eligible = match self.baseline.as_ref().or(writes.translation.as_ref()) {
+                Some(before) => {
+                    let current = unchanged(before, project, *id);
+                    if current.is_none() {
+                        writes.conflicts.insert(*id);
+                    }
+                    current
+                }
+                None => writable(project, *id),
+            };
+            eligible.is_some()
+                && (!self.require_translation
+                    || (block.mask.visible
+                        && !block.mask.locked
+                        && block.mask.content.mode != koharu_scene::MaskMode::Subtract
+                        && block
+                            .translation
+                            .as_ref()
+                            .is_some_and(|text| !text.content.text().trim().is_empty())))
+        });
         blocks
     }
 
@@ -100,24 +144,42 @@ impl Member {
     pub(crate) async fn apply(
         &self,
         stage: Stage,
-        write: impl FnOnce(&Session) -> anyhow::Result<Vec<Op>> + Send + 'static,
+        write: impl FnOnce(&Session, &mut BTreeSet<LayerId>) -> anyhow::Result<Vec<Op>> + Send + 'static,
     ) -> anyhow::Result<()> {
+        self.apply_with_result(stage, move |session, conflicts| {
+            Ok((write(session, conflicts)?, ()))
+        })
+        .await
+    }
+
+    /// Report only results that made it into the same committed edit.
+    pub(crate) async fn apply_with_result<T: Default + Send + 'static>(
+        &self,
+        stage: Stage,
+        write: impl FnOnce(&Session, &mut BTreeSet<LayerId>) -> anyhow::Result<(Vec<Op>, T)>
+        + Send
+        + 'static,
+    ) -> anyhow::Result<T> {
         let member = self.clone();
         tokio::task::spawn_blocking(move || {
             let _span = info_span!("write", %stage, page = member.index + 1).entered();
             let mut session = member.session.lock();
             if member.cancel.is_cancelled() {
-                return Ok(());
+                return Ok(T::default());
             }
             session.check_revision(None)?;
-            let ops = write(&session)?;
-            if !ops.is_empty() {
-                session.apply(Edit {
-                    label: stage.to_string(),
-                    ops,
-                })?;
+            let (ops, result) = write(&session, &mut member.writes.lock().conflicts)?;
+            if ops.is_empty() {
+                return Ok(T::default());
             }
-            Ok(())
+            session.apply(Edit {
+                label: stage.to_string(),
+                ops,
+            })?;
+            if stage == Stage::Translate {
+                member.writes.lock().translation = Some(session.project());
+            }
+            Ok(result)
         })
         .await?
     }
@@ -130,10 +192,35 @@ pub(crate) fn writable(project: &Project, id: LayerId) -> Option<&Block> {
     if project.locked_at(id).is_some() || project.opacity_at(id) == 0.0 {
         return None;
     }
-    match &project.layer(id).ok()?.content {
-        Content::Block(block) => Some(block),
+    let layer = project.layer(id).ok()?;
+    match &layer.content {
+        Content::Block(block) if layer.disposition().is_none() => Some(block),
         _ => None,
     }
+}
+
+/// Compare the input for one block, not the whole scene revision. A sibling
+/// can change independently, but a mask brush stroke changes only tile data.
+pub(crate) fn unchanged<'a>(before: &Project, now: &'a Project, id: LayerId) -> Option<&'a Block> {
+    let block = writable(now, id)?;
+    let (old_page, old_parent) = before.parent(id).ok()?;
+    let (page, parent) = now.parent(id).ok()?;
+    if old_page.id != page.id
+        || old_page.size != page.size
+        || old_page.background != page.background
+        || old_parent.map(|p| (p.id, &p.content)) != parent.map(|p| (p.id, &p.content))
+        || before.layer(id).ok()? != now.layer(id).ok()?
+        || before.opacity_at(id) != now.opacity_at(id)
+        || before.locked_at(id).is_some()
+    {
+        return None;
+    }
+    for part in [block.mask.id, block.cleanup.id] {
+        if before.tiles_hash(part).ok()? != now.tiles_hash(part).ok()? {
+            return None;
+        }
+    }
+    Some(block)
 }
 
 /// A stage on one or more pages at once, recognition's on several, and what

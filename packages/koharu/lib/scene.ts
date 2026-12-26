@@ -445,18 +445,27 @@ export function setRotation(layers: Layer[], degrees: number): Promise<Change> {
 
 /** Whether a block layer is currently showing the original artwork instead of its translation. */
 export function isKeepOriginal(layer: BlockLayer): boolean {
-  return !layer.visible || (!layer.translation && !(layer.cleanup?.visible ?? false))
+  return !layer.visible || layer.attributes.koharu?.disposition === 'preserve'
 }
 
 /** Toggles Keep Original on a block layer while preserving `translation` and `cleanup` data. */
 export function toggleKeepOriginal(layer: BlockLayer, keepOriginal: boolean): Promise<Change> {
-  return edit('keep_original', [
-    {
-      op: 'update_layer',
+  const decision = layer.attributes.koharu?.disposition
+  const ops: Op[] = []
+  if (keepOriginal ? decision == null : decision === 'preserve') {
+    ops.push({
+      op: 'set_attribute',
       layer: layer.id,
-      patch: keepOriginal ? { visible: false } : { visible: true, cleanup: { visible: true } },
-    },
-  ])
+      namespace: 'koharu',
+      key: 'disposition',
+      value: keepOriginal ? 'preserve' : null,
+    })
+  }
+  // Leave the mask, repair and any independent annotation decision intact.
+  if (layer.visible === keepOriginal) {
+    ops.push({ op: 'update_layer', layer: layer.id, patch: { visible: !keepOriginal } })
+  }
+  return edit('keep_original', ops)
 }
 
 export type StyleScope = 'font' | 'direction' | 'spacing' | 'all'

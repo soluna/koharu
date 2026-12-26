@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     Onto,
-    stages::{action, writable},
+    stages::{action, unchanged},
 };
 
 /// The ops for `work`; an area's goes `to` where it says, a new layer named
@@ -28,6 +28,7 @@ pub(super) fn ops(
     to: Onto,
     made: &Value,
     name: &str,
+    conflicts: &mut std::collections::BTreeSet<LayerId>,
 ) -> Result<Vec<Op>> {
     let Work {
         image,
@@ -37,17 +38,31 @@ pub(super) fn ops(
     } = work;
     let project = &session.project();
     match target {
-        Target::Blocks(cleanups) => Ok(cleanups
-            .iter()
-            .filter_map(|cleanup| {
-                let block = writable(project, cleanup.block)?;
-                (block.cleanup.id == cleanup.cleanup
-                    && !block.cleanup.locked
-                    && block.cleanup.visible == cleanup.visible)
-                    .then_some((cleanup, block))
-            })
-            .flat_map(|(cleanup, block)| cleaned(cleanup, block, &image, &windows, made))
-            .collect()),
+        Target::Blocks {
+            before,
+            cleanups,
+            require_translation,
+        } => {
+            let sfx = require_translation
+                .then(|| crate::load_project_profile(session.path()))
+                .transpose()?
+                .map(|profile| profile.sfx);
+            Ok(cleanups
+                .iter()
+                .filter_map(|cleanup| {
+                    let current = unchanged(&before, project, cleanup.block).filter(|block| {
+                        !block.cleanup.locked
+                            && sfx
+                                .is_none_or(|sfx| crate::stages::translate::replaceable(block, sfx))
+                    });
+                    if current.is_none() {
+                        conflicts.insert(cleanup.block);
+                    }
+                    current.map(|block| (cleanup, block))
+                })
+                .flat_map(|(cleanup, block)| cleaned(cleanup, block, &image, &windows, made))
+                .collect())
+        }
         Target::Area { rect, mask } => {
             let area = Redrawn {
                 session,
@@ -78,7 +93,7 @@ fn cleaned(
     ops.push(pixels(cleanup, image, windows));
     // A previous unchanged translation hides the repair. Show it only when
     // the newly requested replacement pixels and lettering are both there.
-    if !cleanup.visible
+    if !block.cleanup.visible
         && block.mask.visible
         && block
             .translation
@@ -382,7 +397,15 @@ mod tests {
                 },
                 windows: Vec::new(),
             };
-            let ops = ops(&session, page, work, Onto::Layer(layer), &json!({}), "")?;
+            let ops = ops(
+                &session,
+                page,
+                work,
+                Onto::Layer(layer),
+                &json!({}),
+                "",
+                &mut Default::default(),
+            )?;
             session.apply(Edit {
                 label: "inpaint".to_owned(),
                 ops,
@@ -459,7 +482,15 @@ mod tests {
                 },
                 windows: Vec::new(),
             };
-            let ops = ops(&session, page, work, Onto::Shown, &json!({}), "")?;
+            let ops = ops(
+                &session,
+                page,
+                work,
+                Onto::Shown,
+                &json!({}),
+                "",
+                &mut Default::default(),
+            )?;
             session.apply(Edit {
                 label: "inpaint".to_owned(),
                 ops,
@@ -540,19 +571,30 @@ mod tests {
             image: RgbImage::from_pixel(128, 128, Rgb([0, 0, 255])),
             mask: GrayImage::new(128, 128),
             regions: Vec::new(),
-            target: Target::Blocks(vec![Cleanup {
-                block: id,
-                cleanup,
-                visible: false,
-                old: session.tiles(cleanup, None)?,
-                rect,
-                mask: grown,
-                fill: None,
-                region: None,
-            }]),
+            target: Target::Blocks {
+                before: session.project(),
+                require_translation: false,
+                cleanups: vec![Cleanup {
+                    block: id,
+                    cleanup,
+                    old: session.tiles(cleanup, None)?,
+                    rect,
+                    mask: grown,
+                    fill: None,
+                    region: None,
+                }],
+            },
             windows: Vec::new(),
         };
-        let ops = ops(&session, page, work, Onto::New, &json!({}), "")?;
+        let ops = ops(
+            &session,
+            page,
+            work,
+            Onto::New,
+            &json!({}),
+            "",
+            &mut Default::default(),
+        )?;
         session.apply(Edit {
             label: "inpaint".to_owned(),
             ops,

@@ -5,7 +5,7 @@
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
-use koharu_scene::{PageId, ProjectId};
+use koharu_scene::{LayerId, PageId, ProjectId};
 use parking_lot::Mutex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -48,6 +48,9 @@ pub enum Event {
         run: RunId,
         page: PageId,
         stage: Stage,
+        /// Blocks left untouched because their inputs or policy changed.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        conflicts: Vec<LayerId>,
     },
     /// A failure that is the page's alone: the run goes on.
     Failed {
@@ -189,6 +192,13 @@ impl Events {
         }
         // No one listening isn't a failure.
         let _ = self.sender.send(event);
+    }
+
+    pub(crate) fn active(&self, project: ProjectId) -> bool {
+        self.runs
+            .lock()
+            .values()
+            .any(|record| record.project == project && !*record.ended.borrow())
     }
 
     /// What this project's runs told so far, in run order.

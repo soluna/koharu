@@ -206,11 +206,24 @@ impl Scheduler {
         for mut run in std::mem::take(&mut self.runs) {
             for &(id, job) in &task.jobs {
                 if id == run.id
-                    && let Some(Job { page, stage, .. }) = run.finish(job, replacements)
+                    && let Some(Job {
+                        page,
+                        stage,
+                        writes,
+                        ..
+                    }) = run.finish(job, replacements)
                 {
                     let run = id;
+                    let conflicts = std::mem::take(&mut writes.lock().conflicts)
+                        .into_iter()
+                        .collect();
                     self.emit(match reason {
-                        None => Event::Finished { run, page, stage },
+                        None => Event::Finished {
+                            run,
+                            page,
+                            stage,
+                            conflicts,
+                        },
                         Some(reason) => Event::Failed {
                             run,
                             page,
@@ -354,6 +367,10 @@ impl Scheduler {
                     page: job.page,
                     index: job.index,
                     blocks: job.blocks.clone(),
+                    require_translation: job.require_translation
+                        || (run.baseline.is_some() && job.stage == Stage::Inpaint),
+                    baseline: run.baseline.clone(),
+                    writes: Arc::clone(&job.writes),
                     session: Arc::clone(&run.session),
                     cancel: run.cancel.clone(),
                     started: Default::default(),

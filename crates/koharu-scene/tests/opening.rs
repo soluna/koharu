@@ -82,7 +82,7 @@ fn only_compatible_versions_open() {
     let (_dir, path) = path();
     drop(Session::create(&path, Meta::default()).expect("a project"));
     let bytes = fs_err::read(&path).expect("its bytes");
-    for version in ["1.8.0", "2.0.0", "0.9.0", "1.0.0-alpha", "x"] {
+    for version in ["1.9.0", "2.0.0", "0.9.0", "1.0.0-alpha", "x"] {
         let copy = path.with_extension(format!("v{version}"));
         fs_err::copy(&path, &copy).expect("a copy");
         let conn = rusqlite::Connection::open(&copy).expect("the file opens");
@@ -100,7 +100,7 @@ fn only_compatible_versions_open() {
         assert_eq!(fs_err::read(&copy).expect("its bytes"), before, "{version}");
     }
     assert_eq!(fs_err::read(&path).expect("its bytes"), bytes);
-    Session::open(&path, Meta::default()).expect("1.7.0 opens");
+    Session::open(&path, Meta::default()).expect("1.8.0 opens");
 }
 
 /// Two texts of a page as 0.96.2 stored it, in version 1.0.0: a block's, with
@@ -176,7 +176,7 @@ fn a_page_1_0_0_wrote_opens_as_it_was_and_keeps_the_styles_it_took() {
     apply(&mut session, ops).expect("ruby");
     drop(session);
     let session = Session::open(&path, Meta::default()).expect("it opens again");
-    assert_eq!(version(&session), "1.7.0");
+    assert_eq!(version(&session), "1.8.0");
     assert_eq!(meta(&session), json!(preferred));
     let mut written = stored;
     written["layers"][0]["translation"]["content"] = spans;
@@ -379,4 +379,64 @@ fn files_go_at_reopening_when_nothing_names_them() {
     assert_eq!(session.file(&hb).expect("the image's file"), b"b");
     assert!(session.file(&hscan).is_ok(), "a background names its file");
     assert_eq!(session.history(), History::default());
+}
+
+#[test]
+fn a_text_check_upgrades_a_scan_on_commit_and_is_invalidated_by_new_letters() {
+    let (_dir, path) = path();
+    let mut session = Session::create(&path, Meta::default()).unwrap();
+    let bytes = png(64, 64);
+    let hash = Hash::of(&bytes);
+    session
+        .apply(edit(vec![
+            Op::AddFile { bytes },
+            op(json!({
+                "op":"add_page","index":0,"background":hash
+            })),
+        ]))
+        .unwrap();
+    let page = session.project().pages().next().unwrap().id;
+    drop(session);
+    let mut session = reopen_after(&path, "UPDATE project SET version='1.7.0'").unwrap();
+    let version = |session: &Session| {
+        serde_json::to_value(session.query(Query::GetProject).unwrap()).unwrap()["version"].clone()
+    };
+    let check = json!({"op":"set_text_check","page":page,"result":"no_text"});
+    let staged = edit(vec![op(check.clone())]);
+    session.preview(&staged).unwrap();
+    assert_eq!(version(&session), "1.7.0");
+    assert!(
+        apply(
+            &mut session,
+            vec![
+                check.clone(),
+                json!({"op":"remove_layer","layer":"$missing"})
+            ]
+        )
+        .is_err()
+    );
+    assert_eq!(version(&session), "1.7.0");
+    assert_eq!(session.project().page(page).unwrap().text_check, None);
+    session.apply(staged).unwrap();
+    drop(session);
+    let mut session = Session::open(&path, Meta::default()).unwrap();
+    assert_eq!(version(&session), "1.8.0");
+    assert_eq!(
+        session.project().page(page).unwrap().text_check,
+        Some(koharu_scene::TextCheck::NoText)
+    );
+    add(&mut session, page, None, block(0.0));
+    assert_eq!(session.project().page(page).unwrap().text_check, None);
+    assert!(apply(&mut session, vec![check]).is_err());
+    session.undo().unwrap();
+    assert_eq!(
+        session.project().page(page).unwrap().text_check,
+        Some(koharu_scene::TextCheck::NoText)
+    );
+    apply(
+        &mut session,
+        vec![json!({"op":"set_background","page":page,"background":null})],
+    )
+    .unwrap();
+    assert_eq!(session.project().page(page).unwrap().text_check, None);
 }

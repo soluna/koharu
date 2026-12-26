@@ -11,7 +11,7 @@ mod script;
 mod text;
 
 pub use config::{AlignPolicy, DirectionPolicy, RendererConfig, StrokePolicy};
-pub use frame::{Drawn, Frame, Raster};
+pub use frame::{CleanupCoverage, Drawn, Frame, Raster};
 pub use gpu::{Drawing, Gpu};
 pub use pixels::image_reader;
 pub use renderer::Renderer;

@@ -25,15 +25,20 @@ only.
 | some blocks | recognize, inpaint, and translate | reading a block you drew; translating again after fixing a line |
 | a painted area | inpaint, with an optional prompt, onto a new raster, a raster or a clean-up it names, or the layers that show there, under the lettering | the remove brush, as Photoshop's Content-Aware Fill [Photoshop Content-Aware Fill] and Generative Fill [Photoshop Generative Fill] fill a selection |
 
-- **A run starts fresh.** It runs every stage it's given on everything it
-  names, replacing what's there. To go on with an unfinished chapter, run the
-  remaining pages.
+- **Explicit reprocessing** can replace existing work. For continuation
+  the Agent and MCP use `Pipeline::resume` on the current revision with a
+  single planned stage. They validate the targets under the session lock
+  and reject overlapping work on that project before queueing.
 - **A stage never runs another.** A stage with nothing to do, such as
   recognition on a page of artwork, does nothing, and that isn't a failure.
-- **Reprocessing can replace user edits.** Block stages leave locked,
-  hidden and fully transparent subtrees alone. Detection preserves the panels
-  and balloons holding protected layers and skips lettering over their blocks.
-  Undo restores the previous edit.
+- **Protected work.** Block stages skip locked, hidden or fully transparent
+  subtrees and blocks with a `koharu.disposition`. Detection reuses matching
+  retained panels and balloons. Translation leaves SFX to the reviewer under
+  keep-original and annotate policies. The agent can bind a separate note.
+- **Late results.** A block write compares its source, translation, placement,
+  parent and repair and mask tiles with the input. Changed blocks appear in
+  the finished event's `conflicts`. Detection checks the page as a whole.
+  Cleanup following translation uses the successful write's snapshot.
 - **A request that can't run fails at once**: no stages, detection on blocks, a
   stage other than inpainting on an area, or a page or block the project
   doesn't hold.
@@ -299,7 +304,8 @@ changing the model or the instructions, loses nothing.
   other stages, recognition before its translation, and each page's translation
   before the next page's. When a run includes both translation and inpainting,
   translation also runs before that page's clean-up so only blocks replaced in
-  that turn are cleaned; standalone inpainting cleans all selected masks. Runs on
+  that turn are cleaned. Explicit standalone inpainting can clean untranslated,
+  writable masks. Resumed inpainting needs visible lettering. Runs on
   blocks or an area go first, then runs on pages in the order they came, so an
   interactive run goes ahead at its next model call. Recognition takes up to
   eight pages waiting for the same model at once; PaddleOCR-VL, which takes

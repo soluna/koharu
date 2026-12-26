@@ -15,7 +15,7 @@ use specta::Type;
 
 use crate::{
     Background, Content, Created, Error, Hash, Layer, LayerId, NewLayer, PageId, Project,
-    Projection, Rect, Ref, Result, Size, Span, Text, Uuid, store::Tx,
+    Projection, Rect, Ref, Result, Size, Span, Text, TextCheck, Uuid, store::Tx,
 };
 
 /// Where an op found a layer: its page and its path there. It holds only
@@ -72,6 +72,11 @@ pub enum Op {
     SetBackground {
         page: Ref,
         background: Option<Background>,
+    },
+    /// Record no_text after looking at the original, no_detections for an empty detector result, or null to clear.
+    SetTextCheck {
+        page: Ref,
+        result: Option<TextCheck>,
     },
     /// Move a page to `index`, counted after the page is taken out.
     MovePage { page: Ref, index: usize },
@@ -365,6 +370,30 @@ impl Run<'_, '_> {
             ),
             Op::SetBackground { page, background } => {
                 self.set_background(index, page, background.as_ref())
+            }
+            Op::SetTextCheck { page, result } => {
+                let page = self.page(page)?;
+                if result.is_some()
+                    && (!self
+                        .project
+                        .page(page)?
+                        .background
+                        .is_some_and(|bg| bg.visible)
+                        || self.project.layers_of(page)?.iter().any(|layer| {
+                            matches!(layer.content, Content::Block(_) | Content::Text(_))
+                        }))
+                {
+                    return Err(Error::invalid(
+                        index,
+                        "a text check needs a visible scan without lettering layers",
+                    ));
+                }
+                self.project
+                    .pages
+                    .get_mut(&page)
+                    .expect("the page was just found")
+                    .text_check = *result;
+                Ok(())
             }
             Op::MovePage { page, index: to } => self.move_page(index, page, *to),
             Op::RemovePage { page } => self.remove_page(page),

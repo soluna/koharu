@@ -25,6 +25,7 @@ pub(crate) struct Run {
     pub(super) project: ProjectId,
     pub(super) config: Arc<PipelineConfig>,
     pub(super) area: Option<Arc<AreaWork>>,
+    pub(crate) baseline: Option<Project>,
     pub(super) graph: StableDiGraph<Job, ()>,
     pub(super) cancel: CancellationToken,
     _awake: Awake,
@@ -37,6 +38,8 @@ pub(super) struct Job {
     pub(super) stage: Stage,
     pub(super) blocks: Option<Arc<[LayerId]>>,
     pub(super) running: bool,
+    pub(super) require_translation: bool,
+    pub(super) writes: Arc<Mutex<crate::stages::PageWrites>>,
 }
 
 /// What a run works on: its pages in order, each with the blocks it's
@@ -150,6 +153,7 @@ impl Run {
         let mut graph = StableDiGraph::new();
         let mut translated = None;
         for (index, (page, blocks)) in plan.pages.into_iter().enumerate() {
+            let writes = Arc::new(Mutex::new(crate::stages::PageWrites::default()));
             let jobs: BTreeMap<Stage, NodeIndex> = stages
                 .iter()
                 .map(|&stage| {
@@ -159,6 +163,9 @@ impl Run {
                         stage,
                         blocks: blocks.clone(),
                         running: false,
+                        writes: Arc::clone(&writes),
+                        require_translation: stage == Stage::Inpaint
+                            && stages.contains(&Stage::Translate),
                     };
                     (stage, graph.add_node(job))
                 })
@@ -178,6 +185,10 @@ impl Run {
                 if let Some(before) = translated.replace(translate) {
                     graph.add_edge(before, translate, ());
                 }
+            } else if let (Some(&recognize), Some(&inpaint)) =
+                (jobs.get(&Stage::Recognize), jobs.get(&Stage::Inpaint))
+            {
+                graph.add_edge(recognize, inpaint, ());
             }
         }
         Self {
@@ -188,6 +199,7 @@ impl Run {
             config: Arc::new(config),
             area: plan.area,
             graph,
+            baseline: None,
             cancel: CancellationToken::new(),
             _awake: keep_awake(),
         }
