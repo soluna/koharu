@@ -13,7 +13,7 @@
 </p>
 
 > [!NOTE]
-> This repository is a personal / community fork based on [**koharu-rs/koharu `v0.127.3`**](https://github.com/koharu-rs/koharu/releases/tag/0.127.3) (`MIT OR Apache-2.0`). It stays 100% compatible with upstream `.khr` (`1.4.0`) project files and retains all upstream attribution and dual licensing.
+> This repository is a personal / community fork based on [**koharu-rs/koharu `v0.127.3`**](https://github.com/koharu-rs/koharu/releases/tag/0.127.3) (`MIT OR Apache-2.0`). It retains upstream attribution and dual licensing. This build reads older 1.x projects, including 1.4.0. The first successful write upgrades a project to **1.8.0**. Keep a copy to work with earlier builds.
 
 ---
 
@@ -23,8 +23,9 @@
 | --- | --- |
 | **Generic Multi-Endpoint LLM Configuration** | Add any number of API endpoints across **OpenAI Chat / Responses, Anthropic, Gemini, relays, and local servers** (Ollama / LM Studio). Enter arbitrary model IDs manually, attach custom headers and session-key mappings (header or body, e.g., OpenCode Go), discover models from `/models`, and ping-test any draft profile before saving. Built-in local GGUF models are grouped in a collapsible section. All 4 upstream sign-ins (**ChatGPT, GitHub Copilot, Grok, Google Antigravity**) are preserved. |
 | **Side-by-Side Source Comparison** | Toggle a synchronized source-page preview pane right next to the active canvas, following pan, zoom, and rotation in real time. Coexists with upstream's Hold Show Original shortcut. |
-| **Project Glossary, Chinese Punctuation Normalization & Per-Project Translation Profiles** | Stores per-project glossary entries, style presets (`Default` / `Natural` / `Faithful` / `Light novel`), honorifics and SFX policies (`Keep original` skips SFX blocks completely), custom instructions, and Chinese punctuation rules in a sidecar `<project>.khr.translation.json` file (keeping `.khr 1.4.0` 100% compatible). Supports proper-noun candidate discovery, page-prioritized prompt injection, previewed single-pass batch glossary apply, and undoable Chinese punctuation normalization. |
+| **Project Glossary, Chinese Punctuation Normalization & Per-Project Translation Profiles** | Stores per-project glossary entries, style presets (`Default` / `Natural` / `Faithful` / `Light novel`), honorifics and SFX policies (`Keep original` skips SFX blocks completely), custom instructions, and Chinese punctuation rules in a sidecar `<project>.khr.translation.json` file. Supports proper-noun candidate discovery, page-prioritized prompt injection, previewed single-pass batch glossary apply, and undoable Chinese punctuation normalization. |
 | **Typography & Layout Complements** | Built on top of upstream `v0.127.3`'s native `Kernel × Script` font matrix, live-drag leading/tracking/border-width, Saved Styles, Find & Replace, and Free Transform: adds **global default layout policies** (direction, alignment, line height, tracking in thousandths of an em, balloon inset, stroke policy/color/width), **one-click Re-layout Page** (undoable, no LLM call), **frame fit / anchor / balloon inset** controls, **precise rotation** (preserving 3×3 perspective transforms), **block-level Keep Original** toggle (hides block without erasing translation or cleanup), and **Apply Style to Page**. |
+| **Resume a chapter** | Ask the built-in Agent or an [MCP client](.agents/skills/koharu-manga/references/batch-recovery.md) to continue unfinished pages. Review the planned blocks first. Reopening preserves original lettering decisions, linked notes and confirmed text-free pages. |
 | **Signed desktop updates** | Windows x64 and Apple Silicon builds check this fork's [dev-latest release](https://github.com/soluna/koharu/releases/tag/dev-latest) on startup or via **Help → Check for Updates**. Koharu verifies the download and its signed version before offering to install and restart. [Release guide](docs/self-updates.md) |
 
 ---

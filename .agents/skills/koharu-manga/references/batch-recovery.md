@@ -20,15 +20,17 @@
 
 ## Recovery after interruption or context reset
 
-Never restart detection on a partially completed book. Run this exact read-only sequence first:
+Start by inspecting the project and avoid redetecting pages with existing work.
 
 1. Call `get_open_project` (desktop) and `get_project` to confirm project ID, page order and current `revision`.
 2. Call `wait` with `{}` and check `project_id` against step 1. Only runs for the open project are returned. Let active work finish before planning overlapping changes. Note any `failed` events even if a run ended with `outcome.kind: "done"`.
-3. Call `review_project` with `{}` to classify every page:
+3. Call `review_project` with `{"plan":true}` for all pages in scope. A flag-only list omits fresh and ready pages.
    - `fresh` — no blocks, panels, balloons or text layers. Check the scan before running `detect` and `recognize`.
    - `needs_recognition` — visible blocks need OCR. Inspect crops first and run `recognize` only on the unresolved block IDs.
    - `in_progress` — one or more recognized blocks are still pending. This includes partially translated pages. Resolve only `pending` blocks, respecting locks, approved originals and annotations.
    - `needs_review` — inspect flags, overlaps, hidden work and existing structure with `get_page` and `review_page`. Never redetect a page just because all blocks are hidden. Check the image with `view(mode="compare")` before deciding whether to retry.
    - `ready` — all visible blocks are accounted for and the structural checks passed. Still check the images for missed regions, residual source text and damage to the art.
-4. Reread `get_project` after any active work ends. Resume only unresolved stages using the current `revision`.
-5. Remember that `wait({})` only reflects runs in the current server process. After a full app restart, rely on `review_project`, `get_page`, `get_layer` and `get_texts` to reconstruct state from the `.khr` file.
+4. Summarize the proposed changes and exclusions. For each stage use [the guarded run recipe](tools.md#continue-an-unfinished-chapter) with `resume:true` and the plan revision. Narrow the IDs to the approved scope. Inspect the scan before detecting and verify words and mask coverage before cleaning. For `no_detections` check the original before recording `no_text`. A confirmed page stays ready after reopening.
+5. Wait for the run to end. Check page failures and block conflicts. Reread the plan after every edit or run. If a target stays unresolved, inspect what happened before retrying. Leave manual layouts intact.
+6. For a requested export, pass the reviewed revision to `export`. Reopen the result, verify the order and joined strips, and report unresolved areas and uninspected pages.
+7. Remember that `wait({})` only reflects runs in the current server process. After a full app restart, rely on `review_project`, `get_page`, `get_layer` and `get_texts` to reconstruct state from the `.khr` file.

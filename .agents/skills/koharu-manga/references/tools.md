@@ -44,7 +44,7 @@ Use `view` with page coordinates. Omit `region` for the whole page. Keep a margi
 
 ## Account for each block
 
-Use `review_page` to check `disposition`. A visible block needs recognition or replacement until it is accounted for. Hidden blocks do not count toward completion. `get_texts(untranslated=true)` is a raw text search and includes deliberate originals.
+Use `review_page` to check `disposition`. A visible block needs recognition or replacement until it is accounted for. A hidden block needs review unless it has an explicit preserve decision. `get_texts(untranslated=true)` is a raw text search and includes deliberate originals.
 
 Record editorial decisions using an `edit` with the current `expected_revision`. The following example keeps the original visible.
 
@@ -59,12 +59,44 @@ Record editorial decisions using an `edit` with the current `expected_revision`.
 ```
 
 - Use `"preserve"` for an intentional original. The project's `keep-original` policy accounts for untouched SFX automatically.
-- To annotate, add a visible text layer on this page. Then use `{"annotate":"<text-layer-id>"}` as the value, using its actual saved ID. A hidden, deleted or off-page note requires review.
+- To annotate, add a separate visible text layer in safe space and bind it to the original in one edit. Use the preview first, then repeat both ops without `preview_page` on the reviewed revision. An existing text layer ID can also be linked. A hidden, deleted, clipped or unreadable note requires review. Inspect any overlaps against the artwork.
+
+```json
+{
+  "label": "Annotate the sound effect",
+  "expected_revision": "<revision>",
+  "preview_page": "<page>",
+  "ops": [
+    {"op":"add_layer","page":"<page>","index":0,"id":"$note","layer":{"kind":"text","content":"Rumble","frame":{"box":{"bounds":{"x":40,"y":20,"width":140,"height":60}}}}},
+    {"op":"set_attribute","layer":"<block>","namespace":"koharu","key":"disposition","value":{"annotate":"$note"}}
+  ]
+}
+```
+
+Use coordinates, stacking order and wording chosen for the actual page.
+
 - Use `"review"` to hold an uncertain region. Clear a decision with `null` once resolved. Never mark a block preserved just to clear the queue.
-- Keep these blocks out of automated replacement targets. Decisions document intent and do not lock layers. `original_modified` indicates a replacement or repair on a retained original. Inspect the artwork before removing any edits.
+- Automatic block processing skips explicit decisions. Manual editing remains available. `original_modified` indicates a replacement or repair on a retained original. Inspect the artwork before removing any edits.
 - `replaced` requires visible lettering and a repair covering the source mask. A disabled, misplaced, transparent or incomplete repair requires visual review. A successful targeted `inpaint` can show a previously hidden repair under a new translation. A text-only edit leaves the artwork alone.
 
-## Run, wait and recover
+## Continue an unfinished chapter
+
+Call `wait` with `{}` and `review_project` with `{"plan":true}`. Optional `pages` limits the plan. Keep `only_flagged` off. The plan on each page groups block IDs under `recognize`, `translate`, `inpaint`, `annotate`, `review`, and `skip` by reason. For `detect:true` inspect the scan and use the page ID. Use `edit` for a note and inspect review items individually.
+
+```json
+{
+  "resume": true,
+  "target": {"blocks": ["<id-from-plan.inpaint>"]},
+  "stages": ["inpaint"],
+  "expected_revision": "<plan-revision>"
+}
+```
+
+Use one stage per run. Check `failed` and `conflicts` in `wait` and read a new plan after the run ends. Recheck unchanged targets manually before another attempt. A stale revision, active run or ineligible target rejects the entire request. Do not retry with the guard removed.
+
+For `text_check:"no_detections"` inspect the original. After confirming the absence of text, submit `{"op":"set_text_check","page":"<page>","result":"no_text"}` in a revision-checked edit. A null result clears that decision. Adding a text layer or replacing the scan also clears it.
+
+## Explicit processing and rebuilds
 
 For a new page requiring font and SFX identification, call `run` with just these stages.
 

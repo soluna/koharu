@@ -236,10 +236,12 @@ These remain owned by `koharu-agent`.
 | `unload` | release loaded models |
 | `view` | rendered composite, original scan, unlettered artwork, side-by-side `compare`, or block mask overlay |
 | `review_page` | read-only inspection of block roles, masks, cleanup, type sizes, missing glyphs, overflow, and line overlaps |
-| `review_project` | per-page readiness, pending blocks, flags and overlaps. `only_flagged` excludes fresh and ready pages |
+| `review_project` | per-page readiness, pending blocks, flags and overlaps. Use `plan:true` to include explicit targets and skip reasons. `only_flagged` excludes fresh and ready pages and cannot be combined with a plan |
 | `relayout` | re-run placement on selected pages or blocks as one undo step |
 
 `edit` accepts an optional `expected_revision`. When supplied, Koharu checks it while holding the scene session lock and refuses the edit if another writer changed the project. `run` accepts the same guard.
+
+For chapter recovery, check `wait({})` and use [the continuation procedure](../.agents/skills/koharu-manga/references/batch-recovery.md). A guarded `run` requires `resume:true`, a current revision and explicit targets for one stage. Review the resulting scene before each subsequent stage. Report any page failures and block conflicts. Empty detector results require a visual check before recording `set_text_check` with `result:"no_text"`.
 
 `run` also accepts a strict typed `overrides` object for one run. It can override detector, recognizer, inpainter, and translator model settings plus detector flags, an inpainter prompt, translator target, translator instructions, and translator vision. Provider credentials, custom headers, and endpoints are never part of this object.
 
@@ -275,7 +277,8 @@ The project document, `get_open_project`, `get_project`, `get_page` and `get_lay
 | `view` | Before rendering the page or mask overlay |
 | `preview_glossary_apply`, `apply_glossary`, `normalize_chinese_punctuation`, `relayout` | Before computing the change, including a no-op |
 | `save_translation_profile` | Before writing the complete sidecar. Scene revisions do not track two competing sidecar saves. Read the current profile and preserve unrelated fields. |
-| `run` | Before planning and queueing. An accepted run does not lock the scene during inference. |
+| `run` | Before planning and queueing. The scene stays editable during inference. Conflicting writes are skipped. |
+| `export` | Check before rendering, at each page and immediately before publishing staged files. Use a new output directory. If a filesystem error interrupts a series of renames, the error lists published files. |
 
 A request to translate recognized text once can use these arguments.
 
