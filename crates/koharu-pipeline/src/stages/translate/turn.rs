@@ -70,10 +70,10 @@ impl<'a> Turn<'a> {
         let asked = estimate_message_tokens(&system) + estimate_message_tokens(&message);
         let window = conversation.window(history, asked, model);
         let mut answer = self.ask(model, &message, window).await?;
-        // A small model can answer a page with its answer to the page
-        // before, word for word, as Index-Translate 2B did on one of 16
-        // Blue Archive pages; without that answer to copy, it reads the page.
-        if self.echoes(&answer.translations, history.last()) {
+        // A small model can copy the preceding answer, even just its opening.
+        if let Some(last) = answer.sent.last()
+            && self.echoes(&answer.translations, &last.texts, &last.translations)
+        {
             tracing::info!("the answer echoed the page before's; asking again without the history");
             answer = self.ask(model, &message, &[]).await?;
         }
@@ -173,18 +173,48 @@ impl<'a> Turn<'a> {
         Message::from(content)
     }
 
-    /// Whether `translations` repeat the `last` page's, in order, for at least
-    /// two texts and half of them, though the texts differ.
-    fn echoes(&self, translations: &[String], last: Option<&Exchange>) -> bool {
-        let Some(last) = last else {
+    /// A repeated answer across much of the page, or two lines copied
+    /// from the previous answer with a possible change of ending.
+    fn echoes(&self, translations: &[String], sources: &[String], previous: &[String]) -> bool {
+        if sources == self.texts {
             return false;
-        };
+        }
         let same = translations
             .iter()
-            .zip(&last.translations)
+            .zip(previous)
             .filter(|(new, old)| new == old)
             .count();
-        last.texts.as_slice() != self.texts && same >= 2 && 2 * same >= translations.len()
+        if same >= 2 && 2 * same >= translations.len() {
+            return true;
+        }
+
+        fn letters(text: &str) -> impl Iterator<Item = char> {
+            text.chars().filter(|c| c.is_alphanumeric())
+        }
+
+        let ([first, second, ..], [old_first, old_second, ..]) = (translations, previous) else {
+            return false;
+        };
+        if letters(first).count() < 3 || !letters(first).eq(letters(old_first)) {
+            return false;
+        }
+        // Both pairs of source lines must differ beyond punctuation and spacing.
+        if self.texts.len() < 2 || sources.len() < 2 {
+            return false;
+        }
+        for (new, old) in self.texts.iter().zip(sources).take(2) {
+            if letters(new).next().is_none()
+                || letters(old).next().is_none()
+                || letters(new).eq(letters(old))
+            {
+                return false;
+            }
+        }
+        let prefix = letters(second)
+            .zip(letters(old_second))
+            .take_while(|(new, old)| new == old)
+            .count();
+        prefix >= 6 && 2 * prefix >= letters(second).count().max(letters(old_second).count())
     }
 }
 
@@ -445,6 +475,58 @@ mod tests {
             .await?;
         assert_eq!(answer, ["Your umbrella?", "I found it."]);
         Ok(())
+    }
+
+    #[test]
+    fn a_short_page_can_echo_at_the_start_of_a_long_one() {
+        let texts = [
+            "鍵はどこ？",
+            "机の上だよ",
+            "ないよ",
+            "本当？",
+            "見て",
+            "あれ",
+            "棚かな",
+            "違う",
+            "あった",
+            "よかった",
+        ]
+        .map(str::to_owned);
+        let turn = Turn::new("Translate.".into(), "zh".into(), &texts, None, None);
+        let sources = ["雪が降った", "朝までに庭が真っ白になるね"].map(str::to_owned);
+        let previous = ["下雪了啊……", "等到明天早上，院子就白了"].map(str::to_owned);
+        let mut translations = [
+            "下雪了啊...",
+            "等到明天早上 庭院会变白的",
+            "没有",
+            "真的？",
+            "你看",
+            "咦",
+            "架子上？",
+            "不对",
+            "找到了",
+            "太好了",
+        ]
+        .map(str::to_owned);
+        assert!(turn.echoes(&translations, &sources, &previous));
+        for i in 0..2 {
+            let mut repeated = sources.clone();
+            repeated[i] = format!("{}！", texts[i]);
+            assert!(!turn.echoes(&translations, &repeated, &previous));
+        }
+        for second in ["等到明天早饭后", "等到明天早上再决定要不要去海边"] {
+            translations[1] = second.into();
+            assert!(!turn.echoes(&translations, &sources, &previous));
+        }
+        translations[1] = previous[1].clone();
+        translations[0] = "下雪了啊喂".into();
+        assert!(!turn.echoes(&translations, &sources, &previous));
+        for first in ["！！", "好啊"] {
+            translations[0] = first.into();
+            let mut old = previous.clone();
+            old[0] = first.into();
+            assert!(!turn.echoes(&translations, &sources, &old));
+        }
     }
 
     #[test]
