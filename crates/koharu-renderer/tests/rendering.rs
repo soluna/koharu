@@ -514,6 +514,28 @@ fn a_background_region_draws_only_that_part_of_its_file() {
 }
 
 #[test]
+fn inspecting_layers_does_not_read_the_scan() {
+    let (_dir, mut session, page, change) = scanned(
+        [0, 0, 255, 255],
+        vec![json!({
+            "op": "add_layer", "id": "$group", "page": "$page", "index": 0,
+            "layer": {"kind": "group"},
+        })],
+    );
+    let project = session.project();
+    session.close();
+    let renderer = renderer();
+    let frame = renderer
+        .render_layers(&session, &project, page)
+        .expect("layers need no scan");
+    assert!(frame.background().is_none());
+    assert!(frame.layer(layer(&change, "group")).is_some());
+    assert_eq!(frame.revision(), &session.revision());
+    assert_eq!(frame.area(), kurbo::Rect::new(0.0, 0.0, 64.0, 64.0));
+    assert!(renderer.render_project(&session, &project, page).is_err());
+}
+
+#[test]
 fn the_background_draws_under_every_layer() {
     if !gpu() {
         return;

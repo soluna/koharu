@@ -42,6 +42,25 @@ Use `view` with page coordinates. Omit `region` for the whole page. Keep a margi
 
 `review_page` returns a revision, block IDs, `role` (`"text"` or `"sfx"`), mask bounds, visibility, lock and cleanup information, `recognized`, `translated`, translation measurements, `uncovered` characters when glyphs are missing, and potential overlaps. Inspect `cleanup_without_translation` for erased source, `translation_without_cleanup` for double lettering, `disabled_mask` for exposed repairs, `missing_glyphs` for font coverage gaps, and `outside_page` or `overflow` for clipping. Empty OCR is reported as `"recognized": false` rather than inside `flags`, and automated translation silently skips blocks with blank source text, so inspect those blocks before assuming translation covered them. A clean plate may intentionally have no translation. Rotated text may have intersecting line boxes without intersecting glyphs. Verify in the image. An empty detection list says nothing about undiscovered text.
 
+### Check lettering seen on the original
+
+Mark a point inside each piece of lettering you read in `view` with `mode: "original"`. Convert the JPEG positions to page pixels using the page dimensions from `get_page`, accounting for any crop. Pass the marks to `review_page` at the same revision.
+
+```json
+{
+  "page": "<page>",
+  "expected_revision": "<revision>",
+  "scan_points": [
+    {"x": 435, "y": 128, "role": "text", "require_mask": true},
+    {"x": 182, "y": 516, "role": "sfx"}
+  ]
+}
+```
+
+`scan_checks` follows input order. Each entry reports the point, the IDs of all enclosing source frames and an `issue`. A null issue means one frame matched the expected role. Inspect `missing_block` for a missed or misaligned frame, `multiple_blocks` for overlapping frames and `role_mismatch` for dialogue confused with sound effects. Several points can check different parts of one large effect. For a stroke that should disappear, place a point on its ink and set `require_mask: true`. Check detached punctuation, a short first character or a line at the edge of a balloon separately. Once a single source frame matches the role, `mask_gap` flags a disabled or subtractive mask or a raw mask value below 255 at that page pixel. Widening the source frame alone leaves a gap in the mask. Omit this option for spaces, preserved lettering and annotated sound effects. A hit only checks the chosen point. Verify OCR, the clean plate and the final translation separately.
+
+Issues set `state` to `needs_review` for this call only. These marks never change the project or exclude blocks from a later run. Inspect the original and the mask, correct the role or record an explicit disposition with `edit`, then repeat the check and refresh the plan before cleaning. Keep unresolved blocks out of the target.
+
 ## Account for each block
 
 Use `review_page` to check `disposition`. A visible block needs recognition or replacement until it is accounted for. A hidden block needs review unless it has an explicit preserve decision. `get_texts(untranslated=true)` is a raw text search and includes deliberate originals.

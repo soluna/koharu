@@ -157,11 +157,33 @@ impl Renderer {
         project: &Project,
         page: PageId,
     ) -> Result<Frame> {
+        self.frame(session, project, page, true)
+    }
+
+    /// Builds the same layer tree as `render_project` without reading the
+    /// page's background, for callers inspecting layers and their bounds.
+    pub fn render_layers(
+        &self,
+        session: &Session,
+        project: &Project,
+        page: PageId,
+    ) -> Result<Frame> {
+        self.frame(session, project, page, false)
+    }
+
+    fn frame(
+        &self,
+        session: &Session,
+        project: &Project,
+        page: PageId,
+        include_background: bool,
+    ) -> Result<Frame> {
         let view = project.page(page)?;
         check_size(view.size.width, view.size.height)?;
         let (background, layers) = rayon::join(
             || {
                 view.background
+                    .filter(|_| include_background)
                     .map(|background| -> Result<Node> {
                         let content = self.background(session, background)?;
                         Ok(Node::new(

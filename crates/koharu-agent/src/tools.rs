@@ -782,41 +782,146 @@ impl Tool for View {
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReviewPageArgs {
+    page: PageId,
+    /// Original lettering to check, marked inside each source frame in page pixels.
+    #[serde(default)]
+    scan_points: Vec<ScanPoint>,
+    expected_revision: Option<Revision>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ScanPoint {
+    x: f64,
+    y: f64,
+    role: Role,
+    /// Set only inside a stroke to erase. Require full mask coverage at this pixel.
+    #[serde(default)]
+    require_mask: bool,
+}
+
+impl ScanPoint {
+    fn covered(&self, session: &Session, block: &koharu_scene::Block) -> anyhow::Result<bool> {
+        let mask = &block.mask;
+        if !mask.visible || mask.content.mode == MaskMode::Subtract {
+            return Ok(false);
+        }
+        let offset = mask.content.offset;
+        let local = |p: f64, delta: i32| i32::try_from(p.floor() as i64 - i64::from(delta));
+        let (Ok(x), Ok(y)) = (local(self.x, offset.x), local(self.y, offset.y)) else {
+            return Ok(false);
+        };
+        let pixel = koharu_scene::Rect {
+            x,
+            y,
+            width: 1,
+            height: 1,
+        };
+        Ok(session.pixels(mask.id, pixel)? == [255])
+    }
+}
+
 struct ReviewPage;
 
 impl Tool for ReviewPage {
     const NAME: &'static str = "review_page";
-    type Args = PageArgs;
+    type Args = ReviewPageArgs;
     type Output = Value;
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
         "Inspect block roles, masks, cleanup, rendered type sizes, missing glyphs, overflow and \
-         possible line overlaps. Check flagged regions with view. An empty list cannot rule out \
-         missed detections."
+         possible overlaps. Optional scan_points flag missing, ambiguous or misclassified blocks \
+         and, with require_mask, gaps in stroke coverage. Checks apply only to this report. Verify with view."
             .into()
     }
 
     fn parameters(&self) -> Value {
-        schema::<PageArgs>()
+        schema::<ReviewPageArgs>()
     }
 
     fn annotations(&self) -> ToolAnnotations {
         ToolAnnotations::default().with_read_only(true)
     }
 
-    async fn call(&self, context: &mut ToolContext, args: PageArgs) -> Result<Value, Self::Error> {
+    async fn call(
+        &self,
+        context: &mut ToolContext,
+        args: ReviewPageArgs,
+    ) -> Result<Value, Self::Error> {
         let tools = project(context)?;
         tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
             let session = tools.session.lock();
-            Ok(review_page_in(
+            session.check_revision(args.expected_revision.as_ref())?;
+            let project = session.project();
+            let mut report = review_page_in(
                 &session,
-                &session.project(),
+                &project,
                 &tools.renderer,
                 args.page,
                 load_project_profile(session.path())?.sfx,
             )?
-            .value)
+            .value;
+            if !args.scan_points.is_empty() {
+                let size = project.page(args.page)?.size;
+                let blocks = project.blocks(args.page)?;
+                let mut checks = Vec::new();
+                for mark in args.scan_points {
+                    let point = kurbo::Point::new(mark.x, mark.y);
+                    anyhow::ensure!(
+                        (0.0..f64::from(size.width)).contains(&mark.x)
+                            && (0.0..f64::from(size.height)).contains(&mark.y),
+                        "scan point ({}, {}) is outside the page",
+                        mark.x,
+                        mark.y
+                    );
+                    let mut hits = Vec::new();
+                    for &(id, block) in &blocks {
+                        let source = &block.source;
+                        let Some(local) = source.transform.inverse().and_then(|map| map.map(point))
+                        else {
+                            continue;
+                        };
+                        // A rotated box or a concave path can enclose unrelated
+                        // lettering in its axis-aligned bounds.
+                        let inside = match &source.frame {
+                            koharu_scene::Frame::Point => false,
+                            koharu_scene::Frame::Box { bounds, .. } => {
+                                kurbo::Rect::from(*bounds).contains(local)
+                            }
+                            koharu_scene::Frame::Path { path, .. } => {
+                                BezPath::from(path).contains(local)
+                            }
+                        };
+                        if inside {
+                            hits.push((id, block));
+                        }
+                    }
+                    let issue = match hits.as_slice() {
+                        [] => Some("missing_block"),
+                        [(_, block)] if block.role != mark.role => Some("role_mismatch"),
+                        [(_, block)] if mark.require_mask => {
+                            let covered = mark.covered(&session, block)?;
+                            (!covered).then_some("mask_gap")
+                        }
+                        [_] => None,
+                        _ => Some("multiple_blocks"),
+                    };
+                    if issue.is_some() {
+                        report["state"] = json!("needs_review");
+                    }
+                    checks.push(json!({
+                        "point": mark,
+                        "blocks": hits.iter().map(|(id, _)| id).collect::<Vec<_>>(),
+                        "issue": issue,
+                    }));
+                }
+                report["scan_checks"] = json!(checks);
+            }
+            Ok(report)
         })
         .await
         .map_err(failed)?
@@ -1150,7 +1255,8 @@ fn review_page_in(
     page: PageId,
     sfx_policy: SfxPolicy,
 ) -> anyhow::Result<PageReview> {
-    let frame = renderer.render_project(session, project, page)?;
+    session.check_revision(None)?;
+    let frame = renderer.render_layers(session, project, page)?;
     let mut blocks = Vec::new();
     let mut plan = PagePlan::default();
     let sheet = project.page(page)?;
@@ -2126,7 +2232,9 @@ mod tests {
                 Some("done"),
                 "{events:?}"
             );
-            let report = ReviewPage.call(&mut context, PageArgs { page }).await?;
+            let report = ReviewPage
+                .call(&mut context, serde_json::from_value(json!({"page":page}))?)
+                .await?;
             for entry in report["blocks"].as_array().unwrap() {
                 assert_eq!(entry["cleanup"], clean);
                 assert_eq!(
@@ -2302,7 +2410,9 @@ mod tests {
         );
 
         let mut context = tools.tool_context();
-        let report = ReviewPage.call(&mut context, PageArgs { page: p1 }).await?;
+        let report = ReviewPage
+            .call(&mut context, serde_json::from_value(json!({"page":p1}))?)
+            .await?;
         let flags = |id: LayerId| -> Vec<String> {
             report["blocks"]
                 .as_array()
@@ -2495,7 +2605,10 @@ mod tests {
         ];
         let mut context = tools.tool_context();
         let page_report = ReviewPage
-            .call(&mut context, PageArgs { page: flagged })
+            .call(
+                &mut context,
+                serde_json::from_value(json!({"page":flagged}))?,
+            )
             .await?;
         let block = &page_report["blocks"][0];
         assert_eq!(block["role"], "text");
@@ -2861,6 +2974,134 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_scan_check_finds_missed_and_misclassified_lettering_without_changing_the_plan()
+    -> anyhow::Result<()> {
+        let (_dir, tools) = open();
+        let mut context = tools.tool_context();
+        let change = tools.session.lock().apply(SceneEdit {
+            label: "review".into(),
+            ops: serde_json::from_value(json!([
+                {"op":"add_page","id":"$p","index":0,"size":{"width":200,"height":100}},
+                {"op":"add_layer","page":"$p","index":0,"id":"$a","layer":{
+                    "kind":"block","source":{"frame":{"box":{"bounds":{"x":0,"y":0,"width":40,"height":40}}},
+                        "transform":[[1,0,10],[0,1,10]]}
+                }},
+                {"op":"add_layer","page":"$p","index":1,"id":"$b","layer":{
+                    "kind":"block","role":"sfx","source":{"frame":{"path":{"path":"M30 10 L90 10 L30 70 Z"}}}
+                }},
+                {"op":"set_attribute","layer":"$a","namespace":"koharu","key":"disposition","value":"preserve"},
+                {"op":"set_attribute","layer":"$b","namespace":"koharu","key":"disposition","value":"preserve"}
+            ]))?,
+        })?;
+        let page = change.pages.added[0];
+        let args = |points: Value| {
+            serde_json::from_value(json!({
+                "page":page, "scan_points":points, "expected_revision":change.revision,
+            }))
+        };
+        let check = ReviewPage
+            .call(
+                &mut context,
+                args(json!([
+                    {"x":15,"y":15,"role":"sfx"},
+                    {"x":35,"y":15,"role":"text"},
+                    {"x":75,"y":60,"role":"sfx"},
+                    {"x":60,"y":15,"role":"sfx"},
+                    {"x":5,"y":5,"role":"text"}
+                ]))?,
+            )
+            .await?;
+        assert_eq!(check["state"], "needs_review");
+        let checks = &check["scan_checks"];
+        assert_eq!(checks[0]["issue"], "role_mismatch");
+        assert_eq!(checks[1]["issue"], "multiple_blocks");
+        assert_eq!(checks[1]["blocks"].as_array().unwrap().len(), 2);
+        assert_eq!(checks[2]["issue"], "missing_block");
+        assert!(checks[3]["issue"].is_null());
+        assert_eq!(checks[4]["issue"], "missing_block");
+        let plan = ReviewProject
+            .call(&mut context, serde_json::from_value(json!({"plan":true}))?)
+            .await?;
+        assert_eq!(plan["revision"], json!(change.revision));
+        assert_eq!(plan["pages"][0]["state"], "ready");
+        assert_eq!(
+            plan["pages"][0]["plan"]["skip"]["preserved"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(
+            ReviewPage
+                .call(&mut context, args(json!([{"x":200,"y":20,"role":"text"}]))?)
+                .await
+                .is_err()
+        );
+        add_page(&tools, 10, 10);
+        assert!(
+            ReviewPage
+                .call(&mut context, args(json!([{"x":20,"y":20,"role":"text"}]))?)
+                .await
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn scan_points_require_full_mask_coverage_only_for_marked_strokes() -> anyhow::Result<()>
+    {
+        let (_dir, tools) = open();
+        let mut context = tools.tool_context();
+        let change = tools.session.lock().apply(SceneEdit {
+            label: "offset mask".into(),
+            ops: serde_json::from_value(json!([
+                {"op":"add_page","id":"$p","index":0,"size":{"width":100,"height":100}},
+                {"op":"add_layer","page":"$p","index":0,"id":"$b","layer":{
+                    "kind":"block","source":{"frame":{"box":{"bounds":{"x":0,"y":0,"width":40,"height":40}}}}
+                }},
+                {"op":"update_layer","layer":"$b","patch":{"mask":{"offset":{"x":10,"y":20}}}},
+                {"op":"write_pixels","layer":"$b.mask","rect":{"x":1,"y":2,"width":3,"height":1},"pixels":[255,0,254]}
+            ]))?,
+        })?;
+        let page = change.pages.added[0];
+        let args = || {
+            serde_json::from_value(json!({"page":page, "scan_points":[
+                {"x":11.9,"y":22.8,"role":"text","require_mask":true},
+                {"x":12,"y":22,"role":"text","require_mask":true},
+                {"x":13,"y":22,"role":"text","require_mask":true},
+                {"x":12,"y":22,"role":"text"},
+                {"x":1,"y":2,"role":"text","require_mask":true},
+                {"x":12,"y":22,"role":"sfx","require_mask":true}
+            ]}))
+        };
+        let report = ReviewPage.call(&mut context, args()?).await?;
+        let checks = &report["scan_checks"];
+        assert_eq!(checks[0]["issue"], Value::Null);
+        assert_eq!(checks[1]["issue"], "mask_gap");
+        assert_eq!(checks[2]["issue"], "mask_gap");
+        assert_eq!(checks[3]["issue"], Value::Null);
+        assert_eq!(checks[4]["issue"], "mask_gap");
+        assert_eq!(checks[5]["issue"], "role_mismatch");
+
+        let id = tools.session.lock().project().blocks(page)?[0].0;
+        for mask in [
+            json!({"visible":false}),
+            json!({"visible":true,"mode":"subtract"}),
+        ] {
+            tools.session.lock().apply(SceneEdit {
+                label: "disable coverage".into(),
+                ops: vec![Op::UpdateLayer {
+                    layer: id.into(),
+                    patch: json!({"mask":mask}),
+                }],
+            })?;
+            let report = ReviewPage.call(&mut context, args()?).await?;
+            assert_eq!(report["scan_checks"][0]["issue"], "mask_gap");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn recovery_requires_a_decision_for_every_visible_block() -> anyhow::Result<()> {
         let (_dir, tools) = open();
         let mut context = tools.tool_context();
@@ -2948,7 +3189,9 @@ mod tests {
         let args = |ops: Value| {
             serde_json::from_value(json!({"preview_page":page, "label":"preview", "ops":ops}))
         };
-        let normal = ReviewPage.call(&mut context, PageArgs { page }).await?;
+        let normal = ReviewPage
+            .call(&mut context, serde_json::from_value(json!({"page":page}))?)
+            .await?;
         assert_eq!(normal["state"], "ready", "{normal}");
         for patch in [
             json!({"cleanup":{"opacity":0.0}}),
@@ -2978,7 +3221,9 @@ mod tests {
                 pixels: vec![0; 4],
             }],
         })?;
-        let trial = ReviewPage.call(&mut context, PageArgs { page }).await?;
+        let trial = ReviewPage
+            .call(&mut context, serde_json::from_value(json!({"page":page}))?)
+            .await?;
         assert_eq!(trial["blocks"][0]["cleanup"], false);
         let ops = json!([
             {"op":"duplicate_layer","layer":id,"id":"$copy"},
@@ -2990,7 +3235,9 @@ mod tests {
             label: "copy".into(),
             ops: serde_json::from_value(ops)?,
         })?;
-        let committed = ReviewPage.call(&mut context, PageArgs { page }).await?;
+        let committed = ReviewPage
+            .call(&mut context, serde_json::from_value(json!({"page":page}))?)
+            .await?;
         let copy = &trial["blocks"][1];
         assert_eq!(copy["mask"]["x"], 30);
         assert_eq!(copy["mask"], committed["blocks"][1]["mask"]);
