@@ -68,6 +68,15 @@ pub(crate) struct Priority {
     stage: Stage,
 }
 
+impl Priority {
+    pub(crate) const DISCOVERY: Self = Self {
+        mode: Mode::Interactive,
+        run: RunId(0),
+        page: 0,
+        stage: Stage::Translate,
+    };
+}
+
 /// A ready job: its run's place among the runs, and its node.
 #[derive(Clone, Copy)]
 struct Candidate {
@@ -106,7 +115,7 @@ impl Scheduler {
     pub(crate) fn spawn(
         config: Arc<RwLock<PipelineConfig>>,
         events: Events,
-    ) -> mpsc::UnboundedSender<Command> {
+    ) -> (mpsc::UnboundedSender<Command>, Gpu) {
         let (sender, commands) = mpsc::unbounded_channel();
         let scheduler = Self {
             commands,
@@ -120,8 +129,9 @@ impl Scheduler {
             conversations: Conversations::default(),
             idle: None,
         };
+        let gpu = scheduler.gpu.clone();
         tokio::spawn(scheduler.run());
-        sender
+        (sender, gpu)
     }
 
     async fn run(mut self) {
@@ -378,10 +388,15 @@ impl Scheduler {
             })
             .collect();
         let first = chosen[0];
-        let run = &self.runs[first.run];
+        let run = &mut self.runs[first.run];
         let inputs = Inputs {
             config: Arc::clone(&run.config),
             area: run.area.clone(),
+            glossary_pages: if first.stage == Stage::Translate {
+                std::mem::take(&mut run.glossary_pages)
+            } else {
+                Vec::new()
+            },
             conversation: (first.stage == Stage::Translate).then(|| {
                 self.conversations
                     .lock(run.project)

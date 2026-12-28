@@ -1,7 +1,13 @@
 //! Project glossary discovery, prompt formatting, and single-pass batch apply.
 
+mod prepare;
+
+pub(crate) use prepare::discover;
+pub(in crate::stages::translate) use prepare::prepare;
+
 use std::collections::{HashMap, HashSet};
 
+use icu_locale_core::LanguageIdentifier;
 use koharu_scene::{Content, Layer, LayerId, Op, PageId, Project};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -55,6 +61,14 @@ const COMMON_NON_NAMES: &[&str] = &[
     "あなた",
     "お前",
     "みな",
+    "みんな",
+    "おつかれ",
+    "ごくろう",
+    "ごちそう",
+    "おかあ",
+    "おとう",
+    "おにい",
+    "おねえ",
     "皆様",
 ];
 
@@ -64,12 +78,16 @@ pub struct GlossaryEvidence {
     pub page_index: usize,
     pub layer: LayerId,
     pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub translation: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct GlossaryCandidate {
     pub source: String,
     pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<GlossaryEntry>,
     pub evidence: Vec<GlossaryEvidence>,
 }
 
@@ -87,62 +105,106 @@ struct CandidateAccumulator {
     source: String,
     reason: String,
     evidence: Vec<GlossaryEvidence>,
-    seen_texts: HashSet<String>,
+    seen_layers: HashSet<LayerId>,
 }
 
-/// Scans project source text for high-confidence proper-noun candidates using
-/// self-introduction and Japanese honorific patterns.
-pub fn discover_glossary_candidates(
+pub(super) fn sources(
     project: &Project,
-    existing: &[GlossaryEntry],
-) -> Vec<GlossaryCandidate> {
-    let mut candidates: HashMap<String, CandidateAccumulator> = HashMap::new();
-
+    pages: Option<&[PageId]>,
+    target: &LanguageIdentifier,
+) -> Vec<GlossaryEvidence> {
+    let selected = pages.map(|ids| ids.iter().copied().collect::<HashSet<_>>());
+    let mut sources = Vec::new();
     for (page_index, page) in project.pages().enumerate() {
+        if selected.as_ref().is_some_and(|ids| !ids.contains(&page.id)) {
+            continue;
+        }
         let Ok(blocks) = project.blocks(page.id) else {
             continue;
         };
         for (layer, block) in blocks {
-            let full_text = block.source.content.text();
-            for raw_line in full_text.lines() {
-                let trimmed = raw_line.trim();
-                if trimmed.is_empty() || trimmed == "..." {
-                    continue;
-                }
-                let text = strip_list_prefix(trimmed);
-                let evidence = GlossaryEvidence {
+            if block.role == koharu_scene::Role::Sfx
+                || crate::stages::writable(project, layer).is_none()
+            {
+                continue;
+            }
+            let text = block.source.content.text();
+            if text.chars().any(char::is_alphanumeric) {
+                sources.push(GlossaryEvidence {
                     page: page.id,
                     page_index,
                     layer,
-                    text: truncate_chars(trimmed, MAX_EVIDENCE_CHARS),
-                };
+                    text,
+                    translation: block
+                        .translation
+                        .as_ref()
+                        .filter(|t| &t.language == target)
+                        .map(|t| t.content.text())
+                        .filter(|t| !t.trim().is_empty()),
+                });
+            }
+        }
+    }
+    sources
+}
 
-                for found in find_self_introductions(text) {
-                    let full_name = clean_candidate(&found);
-                    add_candidate(&mut candidates, &full_name, "self_introduction", &evidence);
-                    for part in full_name.split_whitespace() {
-                        if looks_like_name_part(part) {
-                            add_candidate(
-                                &mut candidates,
-                                part,
-                                "self_introduction_part",
-                                &evidence,
-                            );
-                        }
+fn candidates(sources: &[GlossaryEvidence], existing: &[GlossaryEntry]) -> Vec<GlossaryCandidate> {
+    let mut candidates: HashMap<String, CandidateAccumulator> = HashMap::new();
+    for source in sources {
+        for raw_line in source.text.lines() {
+            let trimmed = raw_line.trim();
+            if trimmed.is_empty() || trimmed == "..." {
+                continue;
+            }
+            let text = strip_list_prefix(trimmed);
+            let evidence = GlossaryEvidence {
+                page: source.page,
+                page_index: source.page_index,
+                layer: source.layer,
+                text: truncate_chars(trimmed, MAX_EVIDENCE_CHARS),
+                translation: None,
+            };
+
+            for found in find_self_introductions(text) {
+                let full_name = introduction_name(&found);
+                add_candidate(&mut candidates, &full_name, "self_introduction", &evidence);
+                for part in full_name.split_whitespace() {
+                    if looks_like_name_part(part) {
+                        add_candidate(&mut candidates, part, "self_introduction_part", &evidence);
                     }
                 }
+            }
 
-                for (prefix, honorific) in find_honorifics(text) {
-                    let cleaned = clean_honorific_candidate(&prefix, &honorific);
-                    add_candidate(&mut candidates, &cleaned, "honorific", &evidence);
-                }
+            for prefix in find_honorifics(text) {
+                let cleaned = clean_honorific_candidate(&prefix);
+                add_candidate(&mut candidates, &cleaned, "honorific", &evidence);
+            }
+        }
+    }
+
+    // OCR often joins a preceding exclamation to a name. Only split on
+    // a small tsu if another occurrence confirms the shorter reading.
+    let joined: Vec<_> = candidates
+        .iter()
+        .filter_map(|(key, item)| {
+            let (_, name) = key.rsplit_once('っ')?;
+            (item.reason == "honorific" && candidates.contains_key(name))
+                .then(|| (key.clone(), name.to_owned()))
+        })
+        .collect();
+    for (key, name) in joined {
+        if let Some(item) = candidates.remove(&key) {
+            for evidence in item.evidence {
+                add_candidate(&mut candidates, &name, "honorific", &evidence);
             }
         }
     }
 
     let covered: Vec<String> = existing
         .iter()
-        .map(|entry| candidate_key(&entry.source))
+        .filter(|entry| !entry.target.trim().is_empty())
+        .flat_map(|entry| std::iter::once(&entry.source).chain(&entry.aliases))
+        .map(|value| candidate_key(value))
         .filter(|key| !key.is_empty())
         .collect();
 
@@ -166,6 +228,7 @@ pub fn discover_glossary_candidates(
         .map(|(_, item)| GlossaryCandidate {
             source: item.source,
             reason: item.reason,
+            suggestion: None,
             evidence: item
                 .evidence
                 .into_iter()
@@ -177,10 +240,18 @@ pub fn discover_glossary_candidates(
 
 /// Formats a concise glossary section for the translation system prompt,
 /// prioritizing terms appearing on the current page and capping at 60 entries.
-pub fn format_glossary_prompt(entries: &[GlossaryEntry], page_texts: &[String]) -> Option<String> {
+pub(super) fn format_glossary_prompt(
+    entries: &[GlossaryEntry],
+    page_texts: &[String],
+    language: &LanguageIdentifier,
+) -> Option<String> {
     let valid: Vec<&GlossaryEntry> = entries
         .iter()
-        .filter(|entry| !entry.source.trim().is_empty() && !entry.target.trim().is_empty())
+        .filter(|entry| {
+            entry.applies_to(language)
+                && !entry.source.trim().is_empty()
+                && !entry.target.trim().is_empty()
+        })
         .collect();
     if valid.is_empty() {
         return None;
@@ -190,12 +261,20 @@ pub fn format_glossary_prompt(entries: &[GlossaryEntry], page_texts: &[String]) 
     let mut matched = Vec::new();
     let mut rest = Vec::new();
     for entry in valid {
-        let needle = entry.source.trim().to_lowercase();
-        if !needle.is_empty() && joined_lower.contains(&needle) {
-            matched.push(entry);
+        let source = entry.source.trim();
+        let present = if entry.language.is_some() {
+            page_texts.iter().any(|text| mentions(text, source))
         } else {
+            joined_lower.contains(&source.to_lowercase())
+        };
+        if present {
+            matched.push(entry);
+        } else if entry.language.is_none() {
             rest.push(entry);
         }
+    }
+    if matched.is_empty() && rest.is_empty() {
+        return None;
     }
 
     let selected: Vec<&GlossaryEntry> = matched
@@ -263,7 +342,7 @@ fn collect_replacements(
     page: PageId,
     page_index: usize,
     layers: &[Layer],
-    rules: &[(String, String)],
+    rules: &[(&str, &GlossaryEntry)],
     out: &mut Vec<GlossaryReplacement>,
 ) {
     for layer in layers
@@ -277,7 +356,7 @@ fn collect_replacements(
         {
             let before = translation.content.text();
             if !before.trim().is_empty() {
-                let after = apply_rules_single_pass(&before, rules);
+                let after = apply_rules_single_pass(&before, &translation.language, rules);
                 if after != before {
                     out.push(GlossaryReplacement {
                         page,
@@ -294,9 +373,8 @@ fn collect_replacements(
     }
 }
 
-fn build_rules(entries: &[GlossaryEntry]) -> Vec<(String, String)> {
-    let mut rules: Vec<(String, String)> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
+fn build_rules(entries: &[GlossaryEntry]) -> Vec<(&str, &GlossaryEntry)> {
+    let mut rules = Vec::new();
 
     for entry in entries {
         let source = entry.source.trim();
@@ -306,12 +384,12 @@ fn build_rules(entries: &[GlossaryEntry]) -> Vec<(String, String)> {
         }
         for alias in &entry.aliases {
             let alias = alias.trim();
-            if !alias.is_empty() && alias != target && seen.insert(alias.to_owned()) {
-                rules.push((alias.to_owned(), target.to_owned()));
+            if !alias.is_empty() && alias != target {
+                rules.push((alias, entry));
             }
         }
-        if source != target && seen.insert(source.to_owned()) {
-            rules.push((source.to_owned(), target.to_owned()));
+        if source != target {
+            rules.push((source, entry));
         }
     }
 
@@ -326,15 +404,20 @@ fn build_rules(entries: &[GlossaryEntry]) -> Vec<(String, String)> {
 
 /// Applies longest-first literal replacements in one left-to-right pass so
 /// newly inserted target text is never matched again by subsequent rules.
-fn apply_rules_single_pass(text: &str, rules: &[(String, String)]) -> String {
+fn apply_rules_single_pass(
+    text: &str,
+    language: &LanguageIdentifier,
+    rules: &[(&str, &GlossaryEntry)],
+) -> String {
     let mut out = String::with_capacity(text.len());
     let mut pos = 0;
     while pos < text.len() {
         let rest = &text[pos..];
-        if let Some((pattern, replacement)) =
-            rules.iter().find(|(pattern, _)| rest.starts_with(pattern))
+        if let Some((pattern, entry)) = rules
+            .iter()
+            .find(|(pattern, entry)| entry.applies_to(language) && rest.starts_with(pattern))
         {
-            out.push_str(replacement);
+            out.push_str(entry.target.trim());
             pos += pattern.len();
         } else if let Some(ch) = rest.chars().next() {
             out.push(ch);
@@ -363,7 +446,7 @@ fn add_candidate(
     reason: &str,
     evidence: &GlossaryEvidence,
 ) {
-    let source = clean_candidate(raw_source);
+    let source = raw_source.trim_matches(is_edge_punctuation).to_owned();
     let key = candidate_key(&source);
     if key.is_empty()
         || COMMON_NON_NAMES.contains(&source.as_str())
@@ -377,13 +460,13 @@ fn add_candidate(
             source: source.clone(),
             reason: reason.to_owned(),
             evidence: Vec::new(),
-            seen_texts: HashSet::new(),
+            seen_layers: HashSet::new(),
         });
     if reason == "self_introduction" {
         current.reason = reason.to_owned();
         current.source = source;
     }
-    if current.seen_texts.insert(evidence.text.clone()) {
+    if current.seen_layers.insert(evidence.layer) {
         current.evidence.push(evidence.clone());
     }
 }
@@ -422,7 +505,33 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
 }
 
-fn is_edge_punctuation(ch: char) -> bool {
+pub(super) fn mentions(text: &str, name: &str) -> bool {
+    if name.chars().count() == 1 && name.chars().any(is_cjk) {
+        return text.trim_matches(is_edge_punctuation) == name
+            || text
+                .match_indices(name)
+                .any(|(start, _)| honorific_byte_len(&text[start + name.len()..]).is_some());
+    }
+    // Don't turn Ann in Annette or a short katakana prefix into another speaker.
+    let continues = |a: char, b: char| {
+        (a.is_ascii_alphanumeric() && b.is_ascii_alphanumeric())
+            || (is_katakana(a) && is_katakana(b))
+    };
+    text.match_indices(name).any(|(start, _)| {
+        !text[..start]
+            .chars()
+            .next_back()
+            .zip(name.chars().next())
+            .is_some_and(|(a, b)| continues(a, b))
+            && !text[start + name.len()..]
+                .chars()
+                .next()
+                .zip(name.chars().next_back())
+                .is_some_and(|(a, b)| continues(a, b))
+    })
+}
+
+pub(super) fn is_edge_punctuation(ch: char) -> bool {
     matches!(
         ch,
         ' ' | '\t'
@@ -461,7 +570,7 @@ fn is_edge_punctuation(ch: char) -> bool {
     )
 }
 
-fn clean_candidate(source: &str) -> String {
+fn introduction_name(source: &str) -> String {
     let mut cleaned = source.trim_matches(is_edge_punctuation).to_owned();
     let lower = cleaned.to_lowercase();
     for suffix in TRAILING_INTRO_WORDS {
@@ -516,14 +625,7 @@ fn is_honorific_prefix_char(ch: char) -> bool {
 fn looks_like_candidate(source: &str) -> bool {
     let compact = candidate_key(source);
     let len = compact.chars().count();
-    (2..=40).contains(&len)
-        && compact.chars().any(|ch| {
-            ch.is_ascii_alphabetic()
-                || is_cjk(ch)
-                || ch == '々'
-                || is_hiragana(ch)
-                || is_katakana(ch)
-        })
+    (2..=40).contains(&len) && compact.chars().any(char::is_alphabetic)
 }
 
 fn looks_like_name_part(source: &str) -> bool {
@@ -637,7 +739,7 @@ fn strip_required_whitespace(text: &str) -> Option<&str> {
     (trimmed.len() < text.len()).then_some(trimmed)
 }
 
-fn honorific_byte_len(slice: &str) -> Option<(&str, &'static str)> {
+pub(super) fn honorific_byte_len(slice: &str) -> Option<usize> {
     if let Some(rest) = slice.strip_prefix("ちゃ") {
         let mut pos = "ちゃ".len();
         let mut dashes = 0;
@@ -647,7 +749,7 @@ fn honorific_byte_len(slice: &str) -> Option<(&str, &'static str)> {
                 pos += ch.len_utf8();
             } else if ch == 'ん' && dashes >= 1 {
                 pos += ch.len_utf8();
-                return Some((&slice[..pos], "ちゃーん"));
+                return Some(pos);
             } else {
                 break;
             }
@@ -657,15 +759,15 @@ fn honorific_byte_len(slice: &str) -> Option<(&str, &'static str)> {
         .iter()
         .copied()
         .find(|honorific| slice.starts_with(honorific))
-        .map(|honorific| (&slice[..honorific.len()], honorific))
+        .map(str::len)
 }
 
-fn find_honorifics(text: &str) -> Vec<(String, String)> {
+fn find_honorifics(text: &str) -> Vec<String> {
     let mut results = Vec::new();
     let mut pos = 0;
     while pos < text.len() {
         let slice = &text[pos..];
-        if let Some((matched, canonical)) = honorific_byte_len(slice) {
+        if let Some(matched) = honorific_byte_len(slice) {
             let prefix_chars: Vec<char> = text[..pos]
                 .chars()
                 .rev()
@@ -674,9 +776,9 @@ fn find_honorifics(text: &str) -> Vec<(String, String)> {
                 .collect();
             if prefix_chars.len() >= 2 {
                 let prefix: String = prefix_chars.into_iter().rev().collect();
-                results.push((prefix, canonical.to_owned()));
+                results.push(prefix);
             }
-            pos += matched.len();
+            pos += matched;
             continue;
         }
         if let Some(ch) = slice.chars().next() {
@@ -688,9 +790,10 @@ fn find_honorifics(text: &str) -> Vec<(String, String)> {
     results
 }
 
-fn clean_honorific_candidate(source: &str, honorific: &str) -> String {
-    let cleaned = clean_candidate(source);
-    let chars: Vec<char> = cleaned.chars().collect();
+fn clean_honorific_candidate(source: &str) -> String {
+    // The final だ in やまださん belongs to the name, unlike the copula
+    // after a self-introduction.
+    let chars: Vec<char> = source.chars().collect();
 
     if let Some(found) = trailing_run(&chars, is_kanji, 2, 8) {
         return found;
@@ -701,15 +804,9 @@ fn clean_honorific_candidate(source: &str, honorific: &str) -> String {
     if let Some(found) = trailing_latin(&chars) {
         return found;
     }
-    if matches!(honorific, "さん" | "さま") {
-        return String::new();
-    }
-    if let Some(found) = trailing_run(&chars, |ch| is_hiragana(ch) || ch == 'ー', 2, 12) {
-        let h_chars: Vec<char> = found.chars().collect();
-        let start = h_chars.len().saturating_sub(5);
-        return h_chars[start..].iter().collect();
-    }
-    String::new()
+    trailing_run(&chars, |ch| is_hiragana(ch) || ch == 'ー', 2, 12)
+        .filter(|name| name.chars().count() <= 5)
+        .unwrap_or_default()
 }
 
 fn trailing_run(
@@ -755,14 +852,24 @@ fn trailing_latin(chars: &[char]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use icu_locale_core::langid;
     use koharu_scene::{Edit, Meta, Session};
+    use rig_core::{
+        catalog::ModelSpec,
+        providers::registry::ProviderId,
+        test_utils::{MockCompletionModel, MockTurn},
+    };
     use serde_json::json;
 
+    use super::super::{
+        ProjectTranslationProfile, TranslatorConfig, load_profile, save_project_profile,
+        tests::test_member,
+    };
     use super::*;
 
     fn test_project(
         lines: &[(&str, Option<&str>, bool, bool)],
-    ) -> anyhow::Result<(Session, PageId)> {
+    ) -> anyhow::Result<(tempfile::TempDir, Session, PageId)> {
         let dir = tempfile::tempdir()?;
         let mut session = Session::create(dir.path().join("glossary.khr"), Meta::default())?;
         let mut ops = vec![json!({
@@ -801,14 +908,15 @@ mod tests {
             ops: serde_json::from_value(serde_json::Value::Array(ops))?,
         })?;
         let page = session.project().pages().next().expect("page").id;
-        Ok((session, page))
+        Ok((dir, session, page))
     }
 
     #[test]
     fn discovers_self_intro_and_honorific_candidates_and_filters_existing() -> anyhow::Result<()> {
-        let (session, _) = test_project(&[
+        let (_dir, session, _) = test_project(&[
             ("私の名前は星野アクアです！", None, true, false),
             ("お兄さん、みな様、あなた様", None, true, false),
+            ("やまださん、こちらへ", None, true, false),
             ("黒川あかねちゃん、元気？", None, true, false),
             ("白銀御行先輩とシャーレさん", None, true, false),
             ("我叫林明！", None, true, false),
@@ -820,23 +928,265 @@ mod tests {
             id: "1".to_owned(),
             source: "シャーレ".to_owned(),
             target: "夏莱".to_owned(),
+            language: None,
             category: GlossaryCategory::Organization,
             note: String::new(),
             aliases: Vec::new(),
         }];
 
-        let candidates = discover_glossary_candidates(&project, &existing);
+        let candidates = candidates(&sources(&project, None, &langid!("en")), &existing);
         let sources: Vec<&str> = candidates.iter().map(|c| c.source.as_str()).collect();
 
         assert!(sources.contains(&"星野アクア"));
         assert!(sources.contains(&"林明"));
         assert!(sources.contains(&"Alice Vance"));
+        assert!(sources.contains(&"やまだ"));
         assert!(sources.contains(&"白銀御行"));
         assert!(!sources.contains(&"シャーレ"));
         assert!(!sources.contains(&"お兄"));
         assert!(!sources.contains(&"みな"));
         assert!(!sources.contains(&"あなた"));
         assert_eq!(candidates[0].reason, "self_introduction");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_dedicated_translator_names_one_character_before_the_first_page() -> anyhow::Result<()>
+    {
+        let (_dir, session, page) = test_project(&[
+            ("ちえりさんは負けられない！", None, true, false),
+            ("帰るっちえりちゃん", None, true, false),
+            ("ちえりちゃん！", None, true, false),
+            ("みなさん", None, true, false),
+        ])?;
+        let sources = sources(&session.project(), Some(&[page]), &langid!("zh-Hant"));
+        let names = candidates(&sources, &[]);
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[0].source, "ちえり");
+        assert_eq!(names[0].evidence.len(), 3);
+        let revision = session.revision();
+        let member = test_member(session, page);
+        let config = TranslatorConfig {
+            target: langid!("zh-Hant"),
+            ..Default::default()
+        };
+        let mut spec = ModelSpec::new(ProviderId::declare(koharu_llm::KOHARU)?, "mock");
+        spec.details.kind = Some(koharu_llm::TRANSLATION.to_owned());
+        let mock = MockCompletionModel::from_turns([
+            MockTurn::text(r#"{"terms":[]}"#),
+            MockTurn::text(r#"{"01":"千繪里"}"#),
+            MockTurn::text(r#"{"terms":[]}"#),
+        ])
+        .priced_as(spec);
+        let model = mock.clone().erase();
+        let profile = prepare(
+            &member,
+            revision.clone(),
+            sources.clone(),
+            &config,
+            ProjectTranslationProfile::default(),
+            &model,
+        )
+        .await?;
+        assert_eq!(profile, load_profile(&member)?);
+        let lines = ["ちえりさん".to_owned()];
+        assert!(
+            format_glossary_prompt(&profile.glossary, &lines, &config.target)
+                .unwrap()
+                .contains("ちえり -> 千繪里")
+        );
+        assert!(format_glossary_prompt(&profile.glossary, &lines, &langid!("en")).is_none());
+        assert_eq!(
+            profile,
+            prepare(&member, revision, sources, &config, profile.clone(), &model).await?
+        );
+        assert_eq!(mock.request_count(), 3);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn glossary_requires_evidence_and_keeps_concurrent_edits() -> anyhow::Result<()> {
+        let (_dir, session, page) = test_project(&[
+            ("霧島から北港に向かう", None, true, false),
+            ("北港と灯台", None, true, false),
+            ("霧島の秘密", None, false, false),
+            ("灯台は閉鎖", None, true, true),
+        ])?;
+        let sources = sources(&session.project(), Some(&[page]), &langid!("zh-Hant"));
+        assert_eq!(sources.len(), 2);
+        let revision = session.revision();
+        let member = test_member(session, page);
+        let config = TranslatorConfig::default();
+        let reply = r#"{"terms":[
+            {"source":"北港","target":"Northport","category":"place"},
+            {"source":"霧島","target":"Kirishima","category":"character"},
+            {"source":"灯台","target":"Beacon","category":"place"},
+            {"source":"水星","target":"Mercury","category":"place"}
+        ]}"#;
+        let mock = MockCompletionModel::from_turns([
+            MockTurn::text(reply),
+            MockTurn::text(r#"{"terms":[]}"#),
+            MockTurn::text(reply),
+            MockTurn::text(r#"{"terms":[]}"#),
+        ])
+        .erase();
+        let initial = ProjectTranslationProfile::default();
+        let saved = prepare(
+            &member,
+            revision.clone(),
+            sources.clone(),
+            &config,
+            initial.clone(),
+            &mock,
+        )
+        .await?;
+        assert_eq!(saved.glossary.len(), 1);
+        assert_eq!(saved.glossary[0].target, "Northport");
+        let mut edited = saved;
+        edited.glossary[0].target = "North Harbour".to_owned();
+        save_project_profile(member.session.lock().path(), &edited)?;
+        let current = prepare(&member, revision, sources, &config, initial, &mock).await?;
+        assert_eq!(current, edited);
+        assert_eq!(load_profile(&member)?, edited);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn chapter_scan_reviews_one_off_names_and_completes_empty_rules() -> anyhow::Result<()> {
+        let (_dir, session, page) = test_project(&[
+            ("明日、会える？", Some("明天见？"), true, false),
+            ("ちあき〜", Some("千明～"), true, false),
+            ("「夫」のユースケと", Some("和丈夫雄介"), true, false),
+            ("ユースケの本", Some("雄介的书"), true, false),
+            ("北港で待つ", None, true, false),
+            ("南港で待つ", None, false, false),
+            ("合流地点", None, true, true),
+        ])?;
+        let config = TranslatorConfig {
+            target: langid!("zh-CN"),
+            ..Default::default()
+        };
+        let lines = sources(&session.project(), Some(&[page]), &config.target);
+        assert!(candidates(&lines, &[]).is_empty());
+        assert!(
+            sources(&session.project(), None, &langid!("en"))
+                .iter()
+                .all(|l| l.translation.is_none())
+        );
+        let revision = session.revision();
+        let member = test_member(session, page);
+        let initial = ProjectTranslationProfile {
+            glossary: vec![
+                GlossaryEntry {
+                    id: "blank".into(),
+                    source: "ちあき".into(),
+                    note: "keep".into(),
+                    ..Default::default()
+                },
+                GlossaryEntry {
+                    id: "user".into(),
+                    source: "北港".into(),
+                    target: "北港码头".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        save_project_profile(member.session.lock().path(), &initial)?;
+        let mock = MockCompletionModel::from_turns([
+            MockTurn::text(
+                r#"{"terms":[
+                {"source":"ちあき","target":"千明","category":"character"},
+                {"source":"ユースケ","target":"雄介","category":"character"},
+                {"source":"北港","target":"北港","category":"place"},
+                {"source":"南港","target":"南港","category":"place"},
+                {"source":"明日","target":"明日","category":"character"}
+            ]}"#,
+            ),
+            MockTurn::text(
+                r#"{"terms":[
+                {"source":"ちあき","target":"千明","category":"character"},
+                {"source":"合流地点","target":"会合点","category":"place"}
+            ]}"#,
+            ),
+        ]);
+        let saved = prepare(
+            &member,
+            revision,
+            lines,
+            &config,
+            initial,
+            &mock.clone().erase(),
+        )
+        .await?;
+        let requests = mock.requests();
+        assert_eq!(requests.len(), 2);
+        let chapter = format!("{:?}", requests[0].chat_history);
+        assert!(chapter.contains("千明") && chapter.contains("雄介") && chapter.contains("明天见"));
+        assert!(!chapter.contains("南港") && !chapter.contains("合流地点"));
+        let review = format!("{:?}", requests[1].chat_history);
+        assert!(review.contains("review") && review.contains("明天见"));
+        assert_eq!(saved.glossary.len(), 3);
+        let blank = &saved.glossary[0];
+        assert_eq!(
+            (&*blank.id, &*blank.target, &*blank.note),
+            ("blank", "千明", "keep")
+        );
+        assert_eq!(blank.category, GlossaryCategory::Character);
+        assert_eq!(blank.language.as_ref(), Some(&config.target));
+        assert_eq!(saved.glossary[1].target, "北港码头");
+        assert_eq!(saved.glossary[2].target, "雄介");
+        assert_eq!(load_profile(&member)?, saved);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn glossary_review_keeps_one_spelling_and_rejects_an_unsupported_substring()
+    -> anyhow::Result<()> {
+        let (_dir, session, page) = test_project(&[
+            ("春！", None, true, false),
+            ("青春の物語", None, true, false),
+            ("空港から出発する", None, true, false),
+            ("カナと一緒に", None, true, false),
+        ])?;
+        let config = TranslatorConfig::default();
+        let lines = sources(&session.project(), None, &config.target);
+        let revision = session.revision();
+        let member = test_member(session, page);
+        let mock = MockCompletionModel::from_turns([
+            MockTurn::text(
+                r#"{"terms":[
+                {"source":"春","target":"Haru","category":"character"},
+                {"source":"空","target":"Sora","category":"character"},
+                {"source":"カナ","target":"Kana","category":"character"},
+                {"source":"カナ","target":"Kanna","category":"character"}
+            ]}"#,
+            ),
+            MockTurn::text(
+                r#"{"terms":[
+                {"source":"春","target":"Haru","category":"character"},
+                {"source":"空","target":"Sora","category":"character"},
+                {"source":"カナ","target":"Kana","category":"character"}
+            ]}"#,
+            ),
+        ])
+        .erase();
+        let profile = prepare(
+            &member,
+            revision,
+            lines,
+            &config,
+            ProjectTranslationProfile::default(),
+            &mock,
+        )
+        .await?;
+        assert_eq!(profile.glossary.len(), 2);
+        assert!(profile.glossary.iter().any(|e| e.target == "Kana"));
+        assert!(profile.glossary.iter().any(|e| e.target == "Haru"));
+        assert!(
+            format_glossary_prompt(&profile.glossary, &["青春の物語".into()], &config.target)
+                .is_none()
+        );
         Ok(())
     }
 
@@ -847,6 +1197,7 @@ mod tests {
                 id: "1".to_owned(),
                 source: "東京".to_owned(),
                 target: "东京".to_owned(),
+                language: None,
                 category: GlossaryCategory::Place,
                 note: String::new(),
                 aliases: Vec::new(),
@@ -855,6 +1206,7 @@ mod tests {
                 id: "2".to_owned(),
                 source: "シャーレ".to_owned(),
                 target: "夏莱".to_owned(),
+                language: None,
                 category: GlossaryCategory::Organization,
                 note: "搜查社团".to_owned(),
                 aliases: Vec::new(),
@@ -863,6 +1215,7 @@ mod tests {
                 id: "3".to_owned(),
                 source: "空".to_owned(),
                 target: String::new(),
+                language: None,
                 category: GlossaryCategory::Other,
                 note: String::new(),
                 aliases: Vec::new(),
@@ -873,13 +1226,18 @@ mod tests {
                 id: format!("extra-{i}"),
                 source: format!("用語{i}"),
                 target: format!("术语{i}"),
+                language: None,
                 category: GlossaryCategory::Term,
                 note: String::new(),
                 aliases: Vec::new(),
             });
         }
-        let prompt = format_glossary_prompt(&entries, &["ここはシャーレです".to_owned()])
-            .expect("glossary prompt");
+        let prompt = format_glossary_prompt(
+            &entries,
+            &["ここはシャーレです".to_owned()],
+            &icu_locale_core::langid!("zh-CN"),
+        )
+        .expect("glossary prompt");
         let lines: Vec<&str> = prompt.lines().collect();
         assert_eq!(lines.len(), 61);
         assert!(lines[1].contains("シャーレ -> 夏莱 (organization; 搜查社团)"));
@@ -888,7 +1246,7 @@ mod tests {
 
     #[test]
     fn preview_and_apply_skip_locked_and_hidden_and_avoid_double_replace() -> anyhow::Result<()> {
-        let (mut session, page) = test_project(&[
+        let (_dir, mut session, page) = test_project(&[
             ("シャーレに行こう", Some("去沙勒和シャーレ吧"), true, false),
             ("名前", Some("甲"), true, false),
             ("ロック", Some("去沙勒"), true, true),
@@ -899,6 +1257,7 @@ mod tests {
                 id: "1".to_owned(),
                 source: "シャーレ".to_owned(),
                 target: "夏莱".to_owned(),
+                language: None,
                 category: GlossaryCategory::Organization,
                 note: String::new(),
                 aliases: vec!["沙勒".to_owned()],
@@ -907,6 +1266,7 @@ mod tests {
                 id: "2".to_owned(),
                 source: "甲".to_owned(),
                 target: "甲乙".to_owned(),
+                language: None,
                 category: GlossaryCategory::Term,
                 note: String::new(),
                 aliases: Vec::new(),
@@ -915,6 +1275,7 @@ mod tests {
                 id: "3".to_owned(),
                 source: "甲乙".to_owned(),
                 target: "丙".to_owned(),
+                language: None,
                 category: GlossaryCategory::Term,
                 note: String::new(),
                 aliases: Vec::new(),

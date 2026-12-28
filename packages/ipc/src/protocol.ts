@@ -503,6 +503,7 @@ export type Frame =
 export type GlossaryCandidate = {
   source: string
   reason: string
+  suggestion?: GlossaryEntry | null
   evidence: GlossaryEvidence[]
 }
 
@@ -518,6 +519,8 @@ export type GlossaryEntry = {
   id?: string
   source?: string
   target?: string
+  /**  Automatic translations belong to one target. An unscoped project rule applies to all. */
+  language?: string | null
   category?: GlossaryCategory
   note?: string
   aliases?: string[]
@@ -528,6 +531,7 @@ export type GlossaryEvidence = {
   page_index: number
   layer: LayerId
   text: string
+  translation?: string | null
 }
 
 export type GlossaryReplacement = {
@@ -1837,9 +1841,13 @@ export const commands = {
       invoke<ProjectTranslationProfile>('get_project_translation_profile', {}, options),
     ),
   /** Persists the open project's sidecar translation profile atomically. */
-  saveProjectTranslationProfile: (profile: ProjectTranslationProfile) =>
+  saveProjectTranslationProfile: (profile: ProjectTranslationProfile, knownIds: string[]) =>
     runner('save_project_translation_profile', (options) =>
-      invoke<ProjectTranslationProfile>('save_project_translation_profile', { profile }, options),
+      invoke<ProjectTranslationProfile>(
+        'save_project_translation_profile',
+        { profile, knownIds },
+        options,
+      ),
     ),
   /** Scans the open project's source text for proper-noun glossary candidates. */
   discoverGlossaryCandidates: () =>

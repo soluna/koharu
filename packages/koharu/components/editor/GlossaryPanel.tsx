@@ -11,6 +11,7 @@ import {
   useProjectTranslationProfile,
   useSaveProjectTranslationProfile,
 } from '@/lib/queries'
+import { languageName } from '@/lib/translation'
 import {
   commands,
   type ChinesePunctuationConfig,
@@ -49,6 +50,7 @@ interface NormalizedPunctuation {
 
 interface NormalizedEntry {
   id: string
+  language?: string | null
   source: string
   target: string
   category: GlossaryCategory
@@ -104,6 +106,7 @@ function normalizePunctuation(raw?: ChinesePunctuationConfig | null): Normalized
 function normalizeEntry(raw: GlossaryEntry, index: number): NormalizedEntry {
   return {
     id: raw.id && raw.id.length > 0 ? raw.id : `term-${index}`,
+    language: raw.language,
     source: raw.source ?? '',
     target: raw.target ?? '',
     category: raw.category ?? 'other',
@@ -140,7 +143,7 @@ function reasonKey(reason: string): 'honorific' | 'self_introduction' | 'self_in
 /** Per-project glossary, candidate discovery, translation rules, and Chinese punctuation
  * normalization panel inside the right sidebar. */
 export function GlossaryPanel() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const project = useProject().data
   const projectName = project?.name ?? null
   const activePage = project?.page ?? null
@@ -157,8 +160,12 @@ export function GlossaryPanel() {
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewItems, setPreviewItems] = useState<GlossaryReplacement[]>([])
   const syncedProject = useRef<string | null>(null)
+  const knownIds = useRef<string[]>([])
 
   useEffect(() => {
+    if (syncedProject.current !== projectName || !dirty) {
+      knownIds.current = profileQuery.data?.glossary?.map((entry) => entry.id ?? '') ?? []
+    }
     if (syncedProject.current !== projectName) {
       syncedProject.current = projectName
       setDraft(normalizeProfile(profileQuery.data))
@@ -180,7 +187,7 @@ export function GlossaryPanel() {
   }
 
   const saveDraft = async (next: NormalizedProfile = draft) => {
-    const saved = await saveMutation.mutateAsync(next)
+    const saved = await saveMutation.mutateAsync({ profile: next, knownIds: knownIds.current })
     setDraft(normalizeProfile(saved))
     setDirty(false)
     return saved
@@ -195,6 +202,7 @@ export function GlossaryPanel() {
   const discoverMutation = useMutation({
     mutationFn: () => commands.discoverGlossaryCandidates(),
     onSuccess: (found) => {
+      if (syncedProject.current !== projectName) return
       setCandidates(found)
       setSearchedCandidates(true)
     },
@@ -266,7 +274,26 @@ export function GlossaryPanel() {
   }
 
   const adoptCandidate = (candidate: GlossaryCandidate) => {
-    addEntry(candidate.source)
+    const suggestion = candidate.suggestion
+    if (suggestion) {
+      const proposed = normalizeEntry(suggestion, draft.glossary.length)
+      const current = draft.glossary.find(
+        (item) =>
+          item.source.trim() === candidate.source &&
+          (!item.language || item.language === proposed.language),
+      )
+      if (!current) {
+        updateDraft((prev) => ({ ...prev, glossary: [proposed, ...prev.glossary] }))
+      } else if (!current.target.trim()) {
+        updateEntry(current.id, {
+          target: proposed.target,
+          language: proposed.language,
+          category: current.category === 'other' ? proposed.category : current.category,
+        })
+      }
+    } else if (!draft.glossary.some((item) => item.source.trim() === candidate.source)) {
+      addEntry(candidate.source)
+    }
     setCandidates((prev) => prev.filter((item) => item.source !== candidate.source))
   }
 
@@ -409,7 +436,9 @@ export function GlossaryPanel() {
                               {candidate.source}
                             </span>
                             <span className='shrink-0 rounded bg-muted px-1 py-px text-[9px] text-muted-foreground'>
-                              {t(`glossary.reasons.${reasonKey(candidate.reason)}`)}
+                              {candidate.suggestion
+                                ? categoryChoices[candidate.suggestion.category ?? 'other']
+                                : t(`glossary.reasons.${reasonKey(candidate.reason)}`)}
                             </span>
                           </div>
                           <Button
@@ -422,6 +451,11 @@ export function GlossaryPanel() {
                             {t('glossary.adopt')}
                           </Button>
                         </div>
+                        {candidate.suggestion?.target && (
+                          <p className='text-[11px] font-medium break-words text-primary'>
+                            {candidate.suggestion.target}
+                          </p>
+                        )}
                         {candidate.evidence[0]?.text && (
                           <p className='truncate text-[10px] text-muted-foreground'>
                             {candidate.evidence[0].text}
@@ -447,6 +481,11 @@ export function GlossaryPanel() {
                     key={entry.id}
                     className='grid gap-1.5 rounded-md border border-border/80 bg-background/70 p-1.5'
                   >
+                    {entry.language && (
+                      <span className='text-[10px] text-muted-foreground'>
+                        {languageName(entry.language, i18n.language)}
+                      </span>
+                    )}
                     <div className='grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-1'>
                       <Input
                         value={entry.source}

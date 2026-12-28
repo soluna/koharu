@@ -38,7 +38,7 @@ use self::{conversation::Exchange, turn::Turn};
 pub use self::{
     glossary::{
         GlossaryCandidate, GlossaryEvidence, GlossaryReplacement, build_glossary_apply_ops,
-        discover_glossary_candidates, preview_glossary_apply,
+        preview_glossary_apply,
     },
     normalize::{normalize_chinese_text, normalize_punctuation_ops},
     project_profile::{
@@ -144,7 +144,9 @@ fn system_with_profile(
     if !project_instructions.is_empty() {
         sections.push(project_instructions.to_owned());
     }
-    if let Some(glossary) = glossary::format_glossary_prompt(&profile.glossary, page_texts) {
+    if let Some(glossary) =
+        glossary::format_glossary_prompt(&profile.glossary, page_texts, &config.target)
+    {
         sections.push(glossary);
     }
     Ok(sections.join("\n\n"))
@@ -180,20 +182,31 @@ pub(crate) async fn translate(
     task: &Task,
     config: &PipelineConfig,
     mut conversation: OwnedMutexGuard<Conversation>,
+    glossary_pages: Vec<PageId>,
 ) -> Result<Vec<LayerId>> {
     let member = &task.members[0];
     let translator = config.translator.clone();
     let (read, vision, target) = (member.clone(), translator.vision, translator.target.clone());
-    let (profile, page) = tokio::task::spawn_blocking(move || -> Result<_> {
+    let (mut profile, page, glossary) = tokio::task::spawn_blocking(move || -> Result<_> {
         let _span = info_span!("read", stage = %Stage::Translate, page = read.index + 1).entered();
         let profile = load_profile(&read)?;
         let page = page(&read, vision, &target, &profile)?;
-        Ok((profile, page))
+        let glossary = if glossary_pages.is_empty() {
+            None
+        } else {
+            let (revision, project) = {
+                let session = read.session.lock();
+                (session.revision(), session.project())
+            };
+            let sources = glossary::sources(&project, Some(&glossary_pages), &target);
+            (!sources.is_empty()).then_some((revision, sources))
+        };
+        Ok((profile, page, glossary))
     })
     .await??;
-    let Some(page) = page else {
+    if page.is_none() && glossary.is_none() {
         return Ok(Vec::new());
-    };
+    }
     let conversation = &mut *conversation;
     let model = match key(Stage::Translate, config) {
         // A local model loads on the GPU thread, which only hands it over:
@@ -212,7 +225,41 @@ pub(crate) async fn translate(
             conversation.hosted(&translator).await?
         }
     };
+    if let Some((revision, sources)) = glossary {
+        let prepare = glossary::prepare(member, revision, sources, &translator, profile, &model);
+        profile = tokio::select! {
+            result = prepare => result?,
+            () = member.cancel.cancelled() => return Err(Stopped.into()),
+        };
+    }
+    let Some(page) = page else {
+        return Ok(Vec::new());
+    };
     let system = system_with_profile(&translator, &profile, &page.texts)?;
+    // A scoped character rule can also cover an inline mention. For
+    // unscoped rules, only insist on a direct call or an honorific.
+    let mut names = Vec::new();
+    for entry in &profile.glossary {
+        let source = entry.source.trim();
+        let target = entry.target.trim();
+        if entry.category != GlossaryCategory::Character
+            || !entry.applies_to(&translator.target)
+            || source.is_empty()
+            || target.is_empty()
+        {
+            continue;
+        }
+        for (index, text) in page.texts.iter().enumerate() {
+            if text.trim_matches(glossary::is_edge_punctuation) == source
+                || (entry.language.is_some() && glossary::mentions(text, source))
+                || text.match_indices(source).any(|(start, _)| {
+                    glossary::honorific_byte_len(&text[start + source.len()..]).is_some()
+                })
+            {
+                names.push((index, target));
+            }
+        }
+    }
     let turn = Turn::new(
         system,
         target_lang(&translator.target),
@@ -221,7 +268,7 @@ pub(crate) async fn translate(
         translator.reasoning,
     );
     let answer = turn
-        .take(conversation, &page.history, &model)
+        .take(conversation, &page.history, &model, &names)
         .instrument(info_span!("llm", texts = page.texts.len()));
     let translations = tokio::select! {
         answer = answer => answer?,
@@ -884,6 +931,7 @@ mod tests {
                 id: "g1".to_owned(),
                 source: "シャーレ".to_owned(),
                 target: "夏莱".to_owned(),
+                language: None,
                 category: GlossaryCategory::Organization,
                 note: String::new(),
                 aliases: Vec::new(),
@@ -896,6 +944,22 @@ mod tests {
         assert!(prompt.contains("Project rule."));
         assert!(prompt.contains("シャーレ -> 夏莱 (organization)"));
         Ok(())
+    }
+
+    pub(super) fn test_member(session: Session, page_id: PageId) -> Member {
+        Member {
+            run: crate::RunId(1),
+            job: petgraph::stable_graph::NodeIndex::new(0),
+            page: page_id,
+            index: 0,
+            blocks: None,
+            require_translation: false,
+            baseline: None,
+            writes: Default::default(),
+            session: std::sync::Arc::new(parking_lot::Mutex::new(session)),
+            cancel: tokio_util::sync::CancellationToken::new(),
+            started: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
     }
 
     #[test]
@@ -922,19 +986,7 @@ mod tests {
             ]))?,
         })?;
         let page_id = session.project().pages().next().context("page")?.id;
-        let member = Member {
-            run: crate::RunId(1),
-            job: petgraph::stable_graph::NodeIndex::new(0),
-            page: page_id,
-            index: 0,
-            blocks: None,
-            require_translation: false,
-            baseline: None,
-            writes: Default::default(),
-            session: std::sync::Arc::new(parking_lot::Mutex::new(session)),
-            cancel: tokio_util::sync::CancellationToken::new(),
-            started: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        };
+        let member = test_member(session, page_id);
         for sfx in [SfxPolicy::KeepOriginal, SfxPolicy::Annotate] {
             let profile = ProjectTranslationProfile {
                 sfx,

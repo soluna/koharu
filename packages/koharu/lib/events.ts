@@ -75,7 +75,11 @@ export function hear(active: () => boolean): Promise<void> {
     listen(events.notice, (notice) =>
       toast.add({ type: 'info', title: i18n.t(`canvas.notice.${notice}`, { alt: altLabel }) }),
     ),
-    listen(events.pipeline, receivePipeline),
+    listen(events.pipeline, (event) => {
+      receivePipeline(event)
+      if (event.kind === 'ended')
+        void refresh(['project-translation-profile']).catch(() => undefined)
+    }),
     listen(events.download, receiveDownload),
     listen(events.chapter, receiveChapter),
   ])

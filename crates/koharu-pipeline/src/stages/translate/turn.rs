@@ -57,17 +57,18 @@ impl<'a> Turn<'a> {
     /// The page's translations, asked after as many exchanges of `history` as
     /// `conversation` finds room for.
     pub(super) async fn take(
-        self,
+        mut self,
         conversation: &mut Conversation,
         history: &[Exchange],
         model: &DynModel<Completion>,
+        names: &[(usize, &str)],
     ) -> Result<Vec<String>> {
         let message = self.message(model);
         // What every request sends beside the history, as rig estimates it.
         let system = Message::System {
             content: self.system.clone(),
         };
-        let asked = estimate_message_tokens(&system) + estimate_message_tokens(&message);
+        let mut asked = estimate_message_tokens(&system) + estimate_message_tokens(&message);
         let window = conversation.window(history, asked, model);
         let mut answer = self.ask(model, &message, window).await?;
         // A small model can copy the preceding answer, even just its opening.
@@ -76,6 +77,24 @@ impl<'a> Turn<'a> {
         {
             tracing::info!("the answer echoed the page before's; asking again without the history");
             answer = self.ask(model, &message, &[]).await?;
+        }
+        let consistent = |lines: &[String]| names.iter().all(|&(i, name)| lines[i].contains(name));
+        if !consistent(&answer.translations) {
+            self.system.push_str("\n\nPreserve these character names exactly in the indicated values, handling titles separately:");
+            for &(index, name) in names {
+                self.system
+                    .push_str(&format!("\n{}: {}", self.keys[index], name));
+            }
+            // Keep the first valid page on refusal or a second miss. Never
+            // replace substrings in dialogue to enforce a spelling.
+            if let Ok(retry) = self.ask(model, &message, &[]).await
+                && consistent(&retry.translations)
+            {
+                asked = estimate_message_tokens(&Message::System {
+                    content: self.system,
+                }) + estimate_message_tokens(&message);
+                answer = retry;
+            }
         }
         conversation.record(window, answer.sent, asked, &answer.usage);
         Ok(answer.translations)
@@ -89,20 +108,13 @@ impl<'a> Turn<'a> {
         message: &Message,
         history: &'h [Exchange],
     ) -> Result<Answer<'h>> {
-        let mut options = GenerationOptions::default();
-        if let Some(reasoning) = self.reasoning {
-            options = options.reasoning(reasoning);
-        }
-        let builder = koharu_llm::answers(model, schema(&self.keys)?)
-            .preamble(&self.system)
-            .options(options);
-        // Koharu's own models get the target as their chat template's
-        // `target_lang`, which PLaMo 3 Translate's reads; a hosted model would
-        // refuse the parameter.
-        let agent = match model.spec().map(|spec| spec.provider.vendor()) {
-            Some(KOHARU) => builder.additional_params(json!({"target_lang": self.target})),
-            _ => builder,
-        }
+        let agent = request_builder(
+            model,
+            schema(&self.keys)?,
+            &self.system,
+            &self.target,
+            self.reasoning,
+        )
         .build();
         let request = async |Attempt { sent, temperature }: Attempt<'h>| {
             let history = sent.iter().flat_map(|it| it.messages.iter().cloned());
@@ -215,6 +227,29 @@ impl<'a> Turn<'a> {
             .take_while(|(new, old)| new == old)
             .count();
         prefix >= 6 && 2 * prefix >= letters(second).count().max(letters(old_second).count())
+    }
+}
+
+pub(super) fn request_builder(
+    model: &DynModel<Completion>,
+    schema: schemars::Schema,
+    system: &str,
+    target: &str,
+    reasoning: Option<Reasoning>,
+) -> koharu_llm::AgentBuilder {
+    let mut options = GenerationOptions::default();
+    if let Some(reasoning) = reasoning {
+        options = options.reasoning(reasoning);
+    }
+    let builder = koharu_llm::answers(model, schema)
+        .preamble(system)
+        .options(options);
+    // Koharu's own models get the target as their chat template's
+    // `target_lang`, which PLaMo 3 Translate's reads; a hosted model would
+    // refuse the parameter.
+    match model.spec().map(|spec| spec.provider.vendor()) {
+        Some(KOHARU) => builder.additional_params(json!({"target_lang": target})),
+        _ => builder,
     }
 }
 
@@ -454,7 +489,12 @@ mod tests {
         .priced_as(ModelSpec::new(ProviderId::declare(KOHARU)?, "mock"));
         let texts = ["ぎゃああ".to_owned()];
         let answer = Turn::new("Translate.".to_owned(), "en".to_owned(), &texts, None, None)
-            .take(&mut Conversation::default(), &[], &mock.clone().erase())
+            .take(
+                &mut Conversation::default(),
+                &[],
+                &mock.clone().erase(),
+                &[],
+            )
             .await?;
         assert_eq!(answer, ["Argh!"]);
         let requests = mock.requests();
@@ -471,9 +511,33 @@ mod tests {
         ]);
         let texts = ["君の傘を".to_owned(), "見つけたんだ".to_owned()];
         let answer = Turn::new("Translate.".to_owned(), "en".to_owned(), &texts, None, None)
-            .take(&mut Conversation::default(), &[], &mock.erase())
+            .take(&mut Conversation::default(), &[], &mock.erase(), &[])
             .await?;
         assert_eq!(answer, ["Your umbrella?", "I found it."]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn glossary_retry_must_keep_every_required_name() -> Result<()> {
+        let first = r#"{"01":"Chie!","02":"Mina?"}"#;
+        let texts = ["ちえりちゃん！".to_owned(), "ミナさん？".to_owned()];
+        for (retry, expected) in [
+            (r#"{"01":"Chieri!","02":"Mina?"}"#, "Chieri!"),
+            (r#"{"01":"Chieri!","02":"Mila?"}"#, "Chie!"),
+        ] {
+            let mock =
+                MockCompletionModel::from_turns([MockTurn::text(first), MockTurn::text(retry)]);
+            let result = Turn::new("Translate.".into(), "en".into(), &texts, None, None)
+                .take(
+                    &mut Conversation::default(),
+                    &[],
+                    &mock.clone().erase(),
+                    &[(0, "Chieri"), (1, "Mina")],
+                )
+                .await?;
+            assert_eq!(result, [expected, "Mina?"]);
+            assert_eq!(mock.request_count(), 2);
+        }
         Ok(())
     }
 

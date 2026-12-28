@@ -9,6 +9,7 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use atomicwrites::{AtomicFile, OverwriteBehavior};
+use icu_locale_core::LanguageIdentifier;
 use parking_lot::Mutex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -82,9 +83,22 @@ pub struct GlossaryEntry {
     pub id: String,
     pub source: String,
     pub target: String,
+    /// Automatic translations belong to one target. An unscoped project rule applies to all.
+    #[specta(type = Option<String>)]
+    #[schemars(with = "Option<String>")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<LanguageIdentifier>,
     pub category: GlossaryCategory,
     pub note: String,
     pub aliases: Vec<String>,
+}
+
+impl GlossaryEntry {
+    pub fn applies_to(&self, target: &LanguageIdentifier) -> bool {
+        self.language
+            .as_ref()
+            .is_none_or(|language| language == target)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
@@ -197,6 +211,7 @@ mod tests {
                 id: "entry-1".to_owned(),
                 source: "シャーレ".to_owned(),
                 target: "夏莱".to_owned(),
+                language: Some(icu_locale_core::langid!("zh-Hans")),
                 category: GlossaryCategory::Organization,
                 note: "Federal Investigation Club".to_owned(),
                 aliases: vec!["沙勒".to_owned(), "夏雷".to_owned()],

@@ -210,6 +210,19 @@ fn vendor() -> ProviderId {
     ProviderId::declare(KOHARU).expect("`koharu` spells a vendor")
 }
 
+/// A read-only preview must not start a model download.
+pub fn local_downloaded(id: &str, images: bool) -> anyhow::Result<bool> {
+    let (id, quantization) = id
+        .split_once(':')
+        .map_or((id, None), |(id, q)| (id, Some(q)));
+    let entry = catalog::entry(id)?;
+    Ok(entry
+        .quantization(quantization)?
+        .files()
+        .chain(entry.projector.filter(|_| images))
+        .all(|file| entry.repository.exists(file)))
+}
+
 /// The catalog model `id` names, at the quantization after a colon or its
 /// first, its files fetched first if the store doesn't have them; its
 /// projector only when `size` asks for images.

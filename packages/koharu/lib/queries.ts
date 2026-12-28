@@ -290,8 +290,13 @@ export function useProjectTranslationProfile(projectId: string | null) {
 export function useSaveProjectTranslationProfile(projectId: string | null) {
   return useMutation({
     mutationKey: projectTranslationProfileKey(projectId),
-    mutationFn: (profile: ProjectTranslationProfile) =>
-      commands.saveProjectTranslationProfile(profile),
+    mutationFn: ({
+      profile,
+      knownIds,
+    }: {
+      profile: ProjectTranslationProfile
+      knownIds: string[]
+    }) => commands.saveProjectTranslationProfile(profile, knownIds),
     onSuccess: (saved) => {
       queryClient.setQueryData(projectTranslationProfileKey(projectId), saved)
     },

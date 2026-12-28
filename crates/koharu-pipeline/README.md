@@ -249,6 +249,31 @@ or the model's, and those translations as its answer. A name the user fixes is
 what the model reads from the next page on, and reopening the project, or
 changing the model or the instructions, loses nothing.
 
+- **Terminology.** Multi-page translation waits for OCR requested on the
+  selection. Even if the first page is blank, its translation turn prepares
+  the glossary once. The selected model reads writable dialogue and captions
+  in page order, paired with any prior lettering in the target language.
+  Short chapters fit in one text request. Longer selections use bounded
+  batches and merge proposals across the selection. The model looks for
+  named characters, places, organizations, items, skills and distinctive
+  fictional terms. Self-introductions and honorifics are hints. A dedicated
+  translator that cannot extract entities can still translate a numbered
+  list of names supported by those patterns.
+- **Evidence and edits.** Each proposal needs an exact source occurrence.
+  One-off names and disputed spellings get a second review with surrounding
+  dialogue. Only confirmed proposals survive review. The scan fills empty
+  translations and keeps established rules and aliases. If the scene or
+  profile changes during inference, the proposals are discarded. Otherwise
+  new entries are saved together in `<project>.khr.translation.json`, scoped
+  to the target language. Unscoped rules apply across languages. The profile
+  persists independently of page undo. A failed scan leaves saved terms in
+  use. Single-page and block runs use saved terms without scanning.
+- **Preview.** The glossary panel and MCP discovery tool use the same scan
+  across the project and return suggestions with their source evidence.
+  Previewing leaves the book and profile unchanged. With a local model that
+  has yet to download, preview returns pattern matches only. Both preview
+  and automatic discovery can add latency and hosted usage. Existing
+  lettering changes only on retranslation or confirmed glossary application.
 - **A page** is its unlocked texts as a JSON object keyed by reading order, and
   the answer must keep the keys and leave no text blank. One still without such
   an answer after it's asked again fails.
@@ -258,6 +283,7 @@ changing the model or the instructions, loses nothing.
   |---|---|
   | its answer is broken or misses a key | once, told what's wrong |
   | its answer copies the page before's for different texts | once, without the history it copied |
+  | it misses a scoped character name, a standalone name or a name with a Japanese honorific | once with the required spellings by key, keeping the first valid page if the retry fails or misses another name |
   | its provider blocked it, or its answer, for its content | once, without the history, which may be what's blocked |
   | it doesn't fit the model's window, or a model that doesn't say its window cut its answer off | once, with the older half of the history dropped |
   | its answer leaves a text blank, as when a sentence split over balloons ends sooner in the target | once as it was, or a local model as below |
@@ -301,7 +327,8 @@ changing the model or the instructions, loses nothing.
 - **Pages in flight.** Up to three: one reading its input, one on the model,
   and one writing its result.
 - **Order.** A run is a graph of its pages' stages: detection before a page's
-  other stages, recognition before its translation, and each page's translation
+  other stages, recognition before translation (across the selection for
+  multi-page glossary preparation), and each page's translation
   before the next page's. When a run includes both translation and inpainting,
   translation also runs before that page's clean-up so only blocks replaced in
   that turn are cleaned. Explicit standalone inpainting can clean untranslated,

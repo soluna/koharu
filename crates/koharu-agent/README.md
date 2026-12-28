@@ -86,7 +86,7 @@ The desktop toolset adds operations owned by `koharu-desktop`:
 | `export` | writes project pages to local image, PSD, CBZ, or PDF output |
 | `get_translation_profile` | reads the project's translation sidecar |
 | `save_translation_profile` | atomically saves the project's translation sidecar |
-| `discover_glossary_candidates` | finds glossary candidates in source text |
+| `discover_glossary_candidates` | previews terms and evidence with the selected translator, which may incur hosted usage |
 | `preview_glossary_apply` | previews glossary replacements |
 | `apply_glossary` | commits glossary replacements as one edit |
 | `normalize_chinese_punctuation` | normalizes punctuation on one page or every page |

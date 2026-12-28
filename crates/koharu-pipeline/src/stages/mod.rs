@@ -310,6 +310,7 @@ impl Task {
 pub(crate) struct Inputs {
     pub(crate) config: Arc<PipelineConfig>,
     pub(crate) area: Option<Arc<inpaint::AreaWork>>,
+    pub(crate) glossary_pages: Vec<PageId>,
     pub(crate) conversation: Option<OwnedMutexGuard<translate::Conversation>>,
 }
 
@@ -328,7 +329,7 @@ pub(crate) async fn run(task: Task, inputs: Inputs) -> anyhow::Result<Vec<LayerI
             let conversation = inputs
                 .conversation
                 .expect("a translation holds its conversation");
-            translate::translate(&task, config, conversation).await
+            translate::translate(&task, config, conversation, inputs.glossary_pages).await
         }
     };
     match result {

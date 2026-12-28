@@ -11,14 +11,6 @@ use tauri::State;
 use super::{Result, scene::with_session};
 use crate::app::App;
 
-pub(crate) fn discover(session: &mut Session) -> anyhow::Result<Vec<GlossaryCandidate>> {
-    let existing = koharu_pipeline::load_project_profile(session.path())?.glossary;
-    Ok(koharu_pipeline::discover_glossary_candidates(
-        &session.project(),
-        &existing,
-    ))
-}
-
 pub(crate) fn apply_ops(
     session: &mut Session,
     label: &str,
@@ -71,9 +63,24 @@ pub async fn get_project_translation_profile(
 #[specta::specta]
 pub async fn save_project_translation_profile(
     app: State<'_, Arc<App>>,
-    profile: ProjectTranslationProfile,
+    mut profile: ProjectTranslationProfile,
+    known_ids: Vec<String>,
 ) -> Result<ProjectTranslationProfile> {
     Ok(with_session(app.session()?, None, move |session| {
+        // A draft can predate an automatic glossary pass. Only the entries
+        // the editor saw can have been deliberately deleted.
+        for entry in koharu_pipeline::load_project_profile(session.path())?.glossary {
+            if entry.language.is_some()
+                && !known_ids.contains(&entry.id)
+                && !profile.glossary.iter().any(|draft| {
+                    draft.id == entry.id
+                        || (draft.source.trim() == entry.source
+                            && (draft.language.is_none() || draft.language == entry.language))
+                })
+            {
+                profile.glossary.push(entry);
+            }
+        }
         koharu_pipeline::save_project_profile(session.path(), &profile)?;
         Ok(profile)
     })
@@ -86,7 +93,10 @@ pub async fn save_project_translation_profile(
 pub async fn discover_glossary_candidates(
     app: State<'_, Arc<App>>,
 ) -> Result<Vec<GlossaryCandidate>> {
-    Ok(with_session(app.session()?, None, discover).await?)
+    Ok(app
+        .pipeline
+        .discover_glossary_candidates(app.session()?)
+        .await?)
 }
 
 /// Previews glossary replacements across visible, unlocked translated blocks.

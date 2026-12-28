@@ -1,6 +1,6 @@
 //! A run: what it works on, and its graph of jobs, a page's stage each, with
 //! an edge for what each needs: detection before the page's other stages,
-//! recognition before translation, and translation before its clean-up and
+//! batch recognition before the first translation, and translation before its clean-up and
 //! the next page's translation. A job is ready when nothing points at it,
 //! and a finished job leaves the graph.
 
@@ -25,6 +25,7 @@ pub(crate) struct Run {
     pub(super) project: ProjectId,
     pub(super) config: Arc<PipelineConfig>,
     pub(super) area: Option<Arc<AreaWork>>,
+    pub(super) glossary_pages: Vec<PageId>,
     pub(crate) baseline: Option<Project>,
     pub(super) graph: StableDiGraph<Job, ()>,
     pub(super) cancel: CancellationToken,
@@ -151,6 +152,15 @@ impl Run {
         stages: &BTreeSet<Stage>,
     ) -> Self {
         let mut graph = StableDiGraph::new();
+        let glossary_pages = if plan.mode == Mode::Batch
+            && plan.pages.len() > 1
+            && stages.contains(&Stage::Translate)
+        {
+            plan.pages.iter().map(|(page, _)| *page).collect()
+        } else {
+            Vec::new()
+        };
+        let mut first_translation = None;
         let mut translated = None;
         for (index, (page, blocks)) in plan.pages.into_iter().enumerate() {
             let writes = Arc::new(Mutex::new(crate::stages::PageWrites::default()));
@@ -180,7 +190,14 @@ impl Run {
                     graph.add_edge(translate, inpaint, ());
                 }
                 if let Some(&recognize) = jobs.get(&Stage::Recognize) {
-                    graph.add_edge(recognize, translate, ());
+                    // Later translations already depend on the first. It needs
+                    // the entire selection's OCR to name recurring characters.
+                    let next = if glossary_pages.is_empty() {
+                        translate
+                    } else {
+                        *first_translation.get_or_insert(translate)
+                    };
+                    graph.add_edge(recognize, next, ());
                 }
                 if let Some(before) = translated.replace(translate) {
                     graph.add_edge(before, translate, ());
@@ -198,6 +215,7 @@ impl Run {
             project,
             config: Arc::new(config),
             area: plan.area,
+            glossary_pages,
             graph,
             baseline: None,
             cancel: CancellationToken::new(),
@@ -344,7 +362,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_waits_for_detection_and_translation_for_the_page_before() -> anyhow::Result<()> {
+    fn glossary_waits_for_the_last_ocr_even_when_page_one_is_blank() -> anyhow::Result<()> {
         let (_dir, session, ..) = project()?;
         let project = session.project();
         let stages = stages(&[Stage::Detect, Stage::Recognize, Stage::Translate]);
@@ -358,11 +376,16 @@ mod tests {
             &stages,
         );
         assert_eq!(ready(&run), [(0, Stage::Detect), (1, Stage::Detect)]);
-        finish(&mut run, 1, Stage::Detect);
-        finish(&mut run, 1, Stage::Recognize);
-        assert_eq!(ready(&run), [(0, Stage::Detect)]);
         finish(&mut run, 0, Stage::Detect);
         finish(&mut run, 0, Stage::Recognize);
+        assert_eq!(ready(&run), [(1, Stage::Detect)]);
+        finish(&mut run, 1, Stage::Detect);
+        assert_eq!(ready(&run), [(1, Stage::Recognize)]);
+        finish(&mut run, 1, Stage::Recognize);
+        assert_eq!(
+            run.glossary_pages,
+            project.pages().map(|p| p.id).collect::<Vec<_>>()
+        );
         assert_eq!(ready(&run), [(0, Stage::Translate)]);
         finish(&mut run, 0, Stage::Translate);
         assert_eq!(ready(&run), [(1, Stage::Translate)]);

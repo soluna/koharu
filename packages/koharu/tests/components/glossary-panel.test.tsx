@@ -84,6 +84,43 @@ describe('GlossaryPanel', () => {
     })
   })
 
+  it('fills an untranslated candidate once without discarding the draft note', async () => {
+    const entry = {
+      id: 'pending',
+      source: 'ハル',
+      target: '',
+      category: 'other' as const,
+      note: 'voice',
+      aliases: [],
+    }
+    queryClient.setQueryData(projectTranslationProfileKey('SampleBook'), {
+      ...baseProfile,
+      glossary: [entry],
+    })
+    vi.spyOn(commands, 'discoverGlossaryCandidates').mockResolvedValueOnce([
+      {
+        source: 'ハル',
+        reason: 'context',
+        suggestion: { ...entry, target: 'Haru', category: 'character', language: 'en' },
+        evidence: [{ page: 'page-1', page_index: 0, layer: 'layer-1', text: 'ハル！' }],
+      },
+    ])
+    const save = vi
+      .spyOn(commands, 'saveProjectTranslationProfile')
+      .mockImplementation(async (profile) => profile)
+    const user = userEvent.setup()
+    render(<GlossaryPanel />)
+    await user.click(screen.getByRole('button', { name: 'Discover' }))
+    expect(await screen.findByText('Haru')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Adopt' }))
+    expect(screen.getByLabelText('Translation')).toHaveValue('Haru')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(save.mock.calls[0]?.[0].glossary).toEqual([
+      { ...entry, target: 'Haru', category: 'character', language: 'en' },
+    ])
+  })
+
   it('previews and applies glossary replacements', async () => {
     queryClient.setQueryData(projectTranslationProfileKey('SampleBook'), {
       ...baseProfile,

@@ -26,6 +26,7 @@ struct Shared {
     config: Arc<RwLock<PipelineConfig>>,
     events: Events,
     commands: mpsc::UnboundedSender<Command>,
+    gpu: crate::gpu::Gpu,
     next: AtomicU64,
 }
 
@@ -36,11 +37,12 @@ impl Pipeline {
     pub fn new(config: PipelineConfig) -> Self {
         let config = Arc::new(RwLock::new(config));
         let events = Events::new();
-        let commands = Scheduler::spawn(Arc::clone(&config), events.clone());
+        let (commands, gpu) = Scheduler::spawn(Arc::clone(&config), events.clone());
         Self(Arc::new(Shared {
             config,
             events,
             commands,
+            gpu,
             next: AtomicU64::new(0),
         }))
     }
@@ -57,6 +59,35 @@ impl Pipeline {
     #[must_use]
     pub fn config(&self) -> PipelineConfig {
         self.0.config.read().clone()
+    }
+
+    /// Preview terms with the same translator and model cache as a page run.
+    /// Release the session before inference, then reject a stale preview.
+    pub async fn discover_glossary_candidates(
+        &self,
+        session: Arc<Mutex<Session>>,
+    ) -> anyhow::Result<Vec<crate::GlossaryCandidate>> {
+        let read = Arc::clone(&session);
+        let (project, revision, profile) =
+            tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+                let session = read.lock();
+                session.check_revision(None)?;
+                Ok((
+                    session.project(),
+                    session.revision(),
+                    crate::load_project_profile(session.path())?,
+                ))
+            })
+            .await??;
+        let terms = crate::stages::translate::glossary::discover(
+            &project,
+            &profile,
+            &self.config(),
+            &self.0.gpu,
+        )
+        .await?;
+        session.lock().check_revision(Some(&revision))?;
+        Ok(terms)
     }
 
     /// What every run tells the app from now on.

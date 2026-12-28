@@ -419,7 +419,7 @@ impl Tool for DiscoverGlossary {
     type Output = Vec<GlossaryCandidate>;
     type Error = ToolExecutionError;
     fn description(&self) -> String {
-        "Find glossary candidates from source text.".into()
+        "Preview glossary terms using the selected translator. A hosted translator receives eligible source text and existing translations in the target language. This can incur usage charges.".into()
     }
     fn parameters(&self) -> Value {
         koharu_agent::schema::<EmptyArgs>()
@@ -428,7 +428,12 @@ impl Tool for DiscoverGlossary {
         ToolAnnotations::default().with_read_only(true)
     }
     async fn call(&self, c: &mut ToolContext, _: EmptyArgs) -> ToolResult<Vec<GlossaryCandidate>> {
-        on_project(c, None, super::translation::discover).await
+        let (app, _) = desktop(c)?;
+        let session = Arc::clone(koharu_agent::project(c)?.session());
+        app.pipeline
+            .discover_glossary_candidates(session)
+            .await
+            .map_err(failed)
     }
 }
 struct PreviewGlossary;

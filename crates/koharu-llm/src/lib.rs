@@ -19,7 +19,7 @@ pub use hosted::{
     SignInPrompt, StructuredOutputMode, WireProtocol, connected, credential_scope, discover_models,
     endpoint_secret_key, ping_model, presets, sign_in, sign_out,
 };
-pub use local::{Local, Quantization, Sampling, Size, local};
+pub use local::{Local, Quantization, Sampling, Size, local, local_downloaded};
 pub use model::answers;
 pub use rig_agent::{agent::AgentBuilder, completion::PromptError};
 /// rig, whose requests and streams every model here takes and gives.
