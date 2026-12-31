@@ -9,6 +9,7 @@
 
 use std::{
     collections::BTreeMap,
+    io::{self, ErrorKind},
     sync::{Arc, OnceLock},
     time::{Duration, SystemTime},
 };
@@ -81,8 +82,8 @@ fn reply(error: &http_client::Error) -> Option<ErrorReport> {
 }
 
 /// Whether a request that failed with `error` may pass sent again: a reply rig
-/// calls retryable, or a connection lost before one. A server that couldn't be
-/// reached, such as a local one that isn't running, isn't tried again.
+/// calls retryable, or a connection lost before one, even during the handshake.
+/// A refused connection, such as a stopped local server, still fails at once.
 fn retryable(error: &http_client::Error) -> bool {
     if let Some(reply) = reply(error) {
         return reply.is_retryable();
@@ -90,9 +91,30 @@ fn retryable(error: &http_client::Error) -> bool {
     let http_client::Error::Transient(source) = error else {
         return false;
     };
-    !source
-        .downcast_ref::<reqwest::Error>()
-        .is_some_and(reqwest::Error::is_connect)
+    let Some(error) = source.downcast_ref::<reqwest::Error>() else {
+        return true;
+    };
+    if !error.is_connect() || error.is_timeout() {
+        return true;
+    }
+    anyhow::Chain::new(error)
+        .filter_map(|cause| cause.downcast_ref::<io::Error>())
+        .any(|cause| {
+            // hyper-rustls wraps a direct handshake's I/O error in ErrorKind::Other.
+            // Through a CONNECT tunnel reqwest returns the inner error directly.
+            let cause = cause
+                .get_ref()
+                .and_then(|inner| inner.downcast_ref::<io::Error>())
+                .unwrap_or(cause);
+            matches!(
+                cause.kind(),
+                ErrorKind::UnexpectedEof
+                    | ErrorKind::ConnectionReset
+                    | ErrorKind::ConnectionAborted
+                    | ErrorKind::BrokenPipe
+                    | ErrorKind::TimedOut
+            )
+        })
 }
 
 /// The wait before a request that failed with `error` is sent again: what its
@@ -361,6 +383,12 @@ impl HttpClientExt for Http {
                 .notify(|error, wait| tracing::warn!("{error}; asking again in {wait:?}"))
                 .await
             };
+            if let Err(http_client::Error::Transient(source)) = &sent
+                && let Some(error) = source.downcast_ref::<reqwest::Error>()
+                && let Some(cause) = anyhow::Chain::new(error).skip(1).last()
+            {
+                tracing::warn!(%cause, "hosted model request failed");
+            }
             let Err(http_client::Error::InvalidStatusCodeWithDetails {
                 status,
                 body,
@@ -382,8 +410,32 @@ impl HttpClientExt for Http {
 mod tests {
     use http::header::AUTHORIZATION;
     use serde_json::json;
+    use tokio::{io::AsyncReadExt, net::TcpListener};
 
     use super::*;
+
+    #[tokio::test]
+    async fn retry_interrupted_tls_handshake_but_not_refused_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "https://{}/chat/completions",
+            listener.local_addr().unwrap()
+        );
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let send = || async {
+            let error = client.post(&url).send().await.unwrap_err();
+            assert!(error.is_connect());
+            rig_reqwest::from_reqwest(error)
+        };
+        let interrupt = async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut hello = [0; 4096];
+            assert!(socket.read(&mut hello).await.unwrap() > 0);
+        };
+        let (error, ()) = tokio::join!(send(), interrupt);
+        assert!(retryable(&error), "{error:?}");
+        assert!(!retryable(&send().await));
+    }
 
     #[tokio::test]
     async fn another_providers_request_is_left_alone() {
